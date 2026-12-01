@@ -13,7 +13,8 @@ namespace SIT.DepartmentSystem.Web.Controllers;
 [Authorize(Policy = KmIntegrationAuthorization.DocumentReadPolicy)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class KmTestReportCorrelationController(
-    IDbContextFactory<AppDbContext> dbFactory) : ControllerBase
+    IDbContextFactory<AppDbContext> dbFactory,
+    KmIsolatedDevResourceGuard? isolatedGuard = null) : ControllerBase
 {
     [HttpGet("{eventId:guid}")]
     public async Task<IActionResult> Get(
@@ -49,6 +50,9 @@ public sealed class KmTestReportCorrelationController(
             await db.PendingSubmissions.AsNoTracking().AnyAsync(x =>
                 x.Id == file.Id && x.Status != ApprovalStatus.Committed, cancellationToken))
             return NotFound();
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, documentId, file.FileName))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
 
         return Ok(new KmV2TestReportCorrelationResponse(
             "2.0", "CSIT", KmAnalysisSourceTypes.TestReport, file.Id,

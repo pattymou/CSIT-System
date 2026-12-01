@@ -126,21 +126,20 @@ PR [#9](https://github.com/pattymou/CSIT-System/pull/9) 是較早的負載 workf
 ### 目前環境基線與隔離 KM DEV 整合邊界
 
 - **CSIT 主機（`ATP-CSITP01`）**：
-  - Internal Workspace DEV：`https://csit-identity-dev.duckdns.org:7443/account/login`（由 `Shared Identity DEV Watchdog` 治理，發行版本 `watchdog-fix-20261117-r2-ff673561`）。
+  - Internal Workspace DEV：`https://csit-identity-dev.duckdns.org:7443/account/login`（由 `Shared Identity DEV Watchdog` 治理，發行版本 `isolated-km-dev-20261201-54d1a1c5`；已註冊獨立 `csit-km-ingestion-dev-iso`、`km-csit-integration-dev-iso` 與 `km-dev-iso` PKCE S256 Client，保留既有 `:3030/oidc/login` 導向未切換）。
   - CSIT DEV：`https://csit-dev-da40.duckdns.org:7443/`（使用者入口）與 `https://csit-dev-da40.duckdns.org:7444`（M2M 服務回呼入口），由 `CSIT DEV Ready Watcher` 自動部署。
   - Production `5010` 維持獨立不受影響。
 - **既有 KM（DA40／TEST）**：`https://km-dev-da40.duckdns.org:3030`（含 DA40／TEST 資料區；Internal Workspace DEV 的「進入 KM」目前導向 `https://km-dev-da40.duckdns.org:3030/oidc/login`）。
-- **新隔離 KM DEV（`spark-7546` / Tailscale `100.65.63.58`）**：`https://km-dev-da40.duckdns.org:28443/control-login.html`（Runtime SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，已完成 Phase 6 自動部署與 Phase 7 隔離四庫 Stub E2E）。
+- **新隔離 KM DEV（`spark-7546.askey.csit` / LAN `172.14.1.170` / Tailscale `100.65.63.58`）**：`https://km-dev-da40.duckdns.org:28443/control-login.html`（Runtime SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，已完成 Phase 6 自動部署與 Phase 7 隔離四庫 Stub E2E；`172.14.1.170:3030` 已可自 `ATP-CSITP01` 同網段直連，`:28443` 尚未綁定於 LAN 介面 `172.14.1.170`）。
 - **隔離 KM DEV 專用 M2M 契約（不共用 DA40／正式 Secret）**：
   - CSIT → KM Client：`csit-km-ingestion-dev-iso`，KM Audience：`km.integration.dev-iso`，Scope：`km.ingestion.submit`。
   - KM → CSIT Client：`km-csit-integration-dev-iso`，CSIT Callback Audience：`csit.integration.dev`（共用 CSIT DEV 資源伺服器 Audience，並於 `KmServicePrincipalHandler` 嚴格檢查 `client_id == sub`、`principal_type=service` 與端點最小 Scope：`csit.document.read`、`csit.ingestion.status.write`、`csit.km.status.write`、`csit.km.deletion-status.write`）。
-- **CSIT 隔離 KM DEV 專用派送與 Fail-Closed 防護**：
-  - `KmIsolatedDev` 設定區段獨立於既有 DA40（`KmIntegration`／`KmIntegrationM2M`／`KmDeletion`），預設 `Enabled=false`、`KmIntegrationAuth:AllowIsolatedClient=false`（Fail-closed）。
-  - 啟用後僅允許明確符合 `SyntheticFilter`（如 `SYNTH-KM-ISO-`、`SYNTH-EQ-` 或明列 ID）之合成測試文件／設備資料派送至隔離 KM DEV，並以程式強制禁止與既有 DA40 共用 `BaseUrl` 或 `ClientSecretFile`。
+- **CSIT 隔離 KM DEV 專用派送與雙重資源隔離（Fail-Closed）**：
+  - `KmIsolatedDev` 設定區段獨立於既有 DA40（`KmIntegration`／`KmIntegrationM2M`／`KmDeletion`），預設 `Enabled=false`、`KmIntegrationAuth:AllowIsolatedClient=false`、`AllowedDocumentIds=[]`、`AllowedEquipmentIds=[]`（雙重 Fail-closed）。
+  - 雙向（Outbound `KmIsolatedDevDispatchRouter` + Inbound `KmIsolatedDevResourceGuard`）強制要求「明確授權之資源 ID（`AllowedDocumentIds`／`AllowedEquipmentIds`）＋ 合成前綴（`FileNamePrefixes`／`EquipmentIdPrefixes`）」雙重比對，不得僅以檔名或名稱前綴放行，且禁止與既有 DA40 共用 `BaseUrl` 或 `ClientSecretFile`。
 - **已知待辦與阻礙（未完成項目明確標示，不得宣稱全部 PASS）**：
   - **TestReport v2 換版一致性替換**：列為功能待辦，不得擅自刪除正式舊版或誤判成功。
-  - **前端統一入口切換（`3030` → `28443`）— BLOCKED**：`ATP-CSITP01` 無 Tailscale 且公網 `:28443` 無法連線（一般瀏覽器無法在免工具／免捷徑下存取），且 Shared Identity DEV 尚未註冊 `:28443` 互動式 OIDC Client；因此保留既有 `:3030/oidc/login` 入口不動。
-  - **Shared Identity DEV 隔離 M2M 簽發與真實跨系統 E2E — BLOCKED**：現行 `SharedIdentity-DEV`（Watchdog 鎖定 manifest）僅在 `IntegrationServiceClients` 白名單中允許既有的 `csit-km-ingestion-dev`／`km-csit-integration-dev` 簽發 JWS `service` Token；須另行經 Shared Identity Watchdog 發行更新、打通 `ATP-CSITP01` ↔ `spark-7546:28443` 跨主機 HTTPS 連線，並以 `age` 加密完成雙向獨立 Secret 交付後，才可啟用並執行真實跨主機 E2E。
+  - **跨主機 LAN HTTPS（`172.14.1.170:28443`）與前端入口切換 — BLOCKED**：`spark-7546.askey.csit`（`172.14.1.170`）與 `ATP-CSITP01`（`172.14.1.182`）同屬公司內網 `172.14.1.0/24`，但 `:28443` 尚未綁定 LAN 介面與有效內網 TLS 憑證；待 KM 端開放 LAN `172.14.1.170:28443`（僅限內網 `172.14.1.0/24`、不對外公開）並完成帶外 `age` Secret 交付後，才可啟用設定並執行真實跨主機 E2E 與前端切換。
 
 ### 既有待確認與等待 Anderson 的歷史追蹤項目
 

@@ -276,6 +276,7 @@ else
         UnavailableKmIsolatedDevAccessTokenProvider>();
 }
 builder.Services.AddSingleton<KmIsolatedDevDispatchRouter>();
+builder.Services.AddSingleton<KmIsolatedDevResourceGuard>();
 builder.Services.AddHttpClient<IKmIntegrationClient, KmIntegrationClient>();
 builder.Services.AddSingleton<IKmDeletionAccessTokenProvider, KmDeletionAccessTokenProvider>();
 builder.Services.AddHttpClient<IKmDeletionClient, KmDeletionClient>();

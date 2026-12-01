@@ -3,8 +3,14 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using SIT.DepartmentSystem.Web.Controllers;
+using SIT.DepartmentSystem.Web.Data;
 using SIT.DepartmentSystem.Web.Entities;
 using SIT.DepartmentSystem.Web.Services.KmIntegration;
 
@@ -18,6 +24,8 @@ public sealed class KmIsolatedDevIntegrationTests
     private const string TokenEndpoint = "https://csit-identity-dev.duckdns.org:7443/connect/token";
     private static readonly string PrimarySecretPath = Path.Combine(Path.GetTempPath(), "csit-primary-da40.secret");
     private static readonly string IsolatedSecretPath = Path.Combine(Path.GetTempPath(), "csit-isolated-dev-iso.secret");
+    private static readonly Guid AuthorizedSyntheticDocId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+    private const string AuthorizedSyntheticEquipmentId = "SYNTH-EQ-001";
 
     [Fact]
     public async Task CallbackAuthorizationRejectsIsolatedClientByDefaultFailClosed()
@@ -133,7 +141,7 @@ public sealed class KmIsolatedDevIntegrationTests
             return Task.FromResult(AcceptedV1(req));
         });
 
-        var result = await client.SubmitAsync(TestReportRequest("SYNTH-KM-ISO-report.pdf"), default);
+        var result = await client.SubmitAsync(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-report.pdf"), default);
         Assert.True(result.Accepted);
         Assert.Single(seenUris);
         Assert.Equal(new Uri(new Uri(PrimaryBaseUrl), KmIntegrationClient.IngestionPath), seenUris[0]);
@@ -141,40 +149,56 @@ public sealed class KmIsolatedDevIntegrationTests
     }
 
     [Fact]
-    public async Task IsolatedRouterFailsClosedOnUnsafeConfiguration()
+    public async Task IsolatedRouterRejectsPrefixOnlyAndUnsafeConfigurationFailClosed()
     {
+        // Prefix-only without explicit resource IDs must FAIL CLOSED.
+        var prefixOnly = ValidIsolatedOptions();
+        prefixOnly.SyntheticFilter = new KmIsolatedSyntheticFilterOptions
+        {
+            FileNamePrefixes = ["SYNTH-KM-ISO-"],
+            EquipmentIdPrefixes = ["SYNTH-EQ-"],
+            AllowedDocumentIds = [],
+            AllowedEquipmentIds = []
+        };
+        Assert.Equal("ISOLATED_DEV_SYNTHETIC_FILTER_REQUIRED",
+            CreateRouter(prefixOnly).ResolveIngestion(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
+
+        // Explicit ID without synthetic prefix must ALSO FAIL CLOSED.
+        var idOnly = ValidIsolatedOptions();
+        idOnly.SyntheticFilter = new KmIsolatedSyntheticFilterOptions
+        {
+            FileNamePrefixes = [],
+            EquipmentIdPrefixes = [],
+            AllowedDocumentIds = [AuthorizedSyntheticDocId],
+            AllowedEquipmentIds = [AuthorizedSyntheticEquipmentId]
+        };
+        Assert.Equal("ISOLATED_DEV_SYNTHETIC_FILTER_REQUIRED",
+            CreateRouter(idOnly).ResolveIngestion(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
+
         var sharedUrl = ValidIsolatedOptions();
         sharedUrl.BaseUrl = PrimaryBaseUrl;
         Assert.Equal("ISOLATED_DEV_BASE_URL_CONFLICT",
-            CreateRouter(sharedUrl).ResolveIngestion(TestReportRequest("SYNTH-KM-ISO-a.pdf")).ErrorCode);
+            CreateRouter(sharedUrl).ResolveIngestion(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
 
         var sharedSecret = ValidIsolatedOptions();
         sharedSecret.ClientSecretFile = PrimarySecretPath;
         Assert.Equal("ISOLATED_DEV_SECRET_SHARING_FORBIDDEN",
-            CreateRouter(sharedSecret).ResolveIngestion(TestReportRequest("SYNTH-KM-ISO-a.pdf")).ErrorCode);
+            CreateRouter(sharedSecret).ResolveIngestion(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
 
         var wrongAudience = ValidIsolatedOptions();
         wrongAudience.Audience = "km.integration.dev";
         Assert.Equal("ISOLATED_DEV_IDENTITY_INVALID",
-            CreateRouter(wrongAudience).ResolveIngestion(TestReportRequest("SYNTH-KM-ISO-a.pdf")).ErrorCode);
+            CreateRouter(wrongAudience).ResolveIngestion(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
 
         var wrongClient = ValidIsolatedOptions();
         wrongClient.ClientId = "csit-km-ingestion-dev";
         Assert.Equal("ISOLATED_DEV_IDENTITY_INVALID",
-            CreateRouter(wrongClient).ResolveIngestion(TestReportRequest("SYNTH-KM-ISO-a.pdf")).ErrorCode);
-
-        var emptyFilter = ValidIsolatedOptions();
-        emptyFilter.SyntheticFilter = new KmIsolatedSyntheticFilterOptions();
-        Assert.Equal("ISOLATED_DEV_SYNTHETIC_FILTER_REQUIRED",
-            CreateRouter(emptyFilter).ResolveIngestion(TestReportRequest("SYNTH-KM-ISO-a.pdf")).ErrorCode);
+            CreateRouter(wrongClient).ResolveIngestion(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
 
         var wildcardFilter = ValidIsolatedOptions();
-        wildcardFilter.SyntheticFilter = new KmIsolatedSyntheticFilterOptions
-        {
-            FileNamePrefixes = ["SYNTH-*"]
-        };
+        wildcardFilter.SyntheticFilter.FileNamePrefixes = ["SYNTH-*"];
         Assert.Equal("ISOLATED_DEV_SYNTHETIC_FILTER_REQUIRED",
-            CreateRouter(wildcardFilter).ResolveIngestion(TestReportRequest("SYNTH-KM-ISO-a.pdf")).ErrorCode);
+            CreateRouter(wildcardFilter).ResolveIngestion(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
 
         var httpCalls = 0;
         var client = CreateIntegrationClient(CreateRouter(sharedSecret), (_, _) =>
@@ -182,7 +206,7 @@ public sealed class KmIsolatedDevIntegrationTests
             httpCalls++;
             throw new InvalidOperationException("HTTP must not be invoked when isolated config fails closed.");
         });
-        var failed = await client.SubmitAsync(TestReportRequest("SYNTH-KM-ISO-a.pdf"), default);
+        var failed = await client.SubmitAsync(TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf"), default);
         Assert.False(failed.Accepted);
         Assert.False(failed.Retryable);
         Assert.Equal("ISOLATED_DEV_SECRET_SHARING_FORBIDDEN", failed.ErrorCode);
@@ -190,7 +214,7 @@ public sealed class KmIsolatedDevIntegrationTests
     }
 
     [Fact]
-    public async Task IsolatedRouterRoutesOnlySyntheticDataToIsolatedKmAndProtectsRealData()
+    public async Task IsolatedRouterRequiresBothExplicitIdAndSyntheticPrefixForOutboundDispatch()
     {
         var isolated = ValidIsolatedOptions();
         var router = CreateRouter(isolated);
@@ -202,65 +226,73 @@ public sealed class KmIsolatedDevIntegrationTests
             return Task.FromResult(AcceptedV2(req));
         });
 
-        var syntheticEquipmentJob = EquipmentV2Request("SYNTH-EQ-001", "SYNTH-KM-ISO-manual.pdf");
-        Assert.True((await client.SubmitDocumentJobAsync(syntheticEquipmentJob, default)).Accepted);
+        // Authorized synthetic ID + synthetic filename + authorized synthetic equipment -> Isolated KM DEV
+        var authorizedJob = EquipmentV2Request(AuthorizedSyntheticDocId, AuthorizedSyntheticEquipmentId, "SYNTH-KM-ISO-manual.pdf");
+        Assert.True((await client.SubmitDocumentJobAsync(authorizedJob, default)).Accepted);
         Assert.Equal(new Uri(new Uri(IsolatedBaseUrl), KmIntegrationClient.DocumentJobV2Path), calls[^1].Uri);
         Assert.Equal("isolated-token", calls[^1].Token);
 
-        // Real equipment with synthetic filename must NOT be routed to isolated KM DEV.
-        var mixedRealEquipment = EquipmentV2Request("A202611160609515326246", "SYNTH-KM-ISO-manual.pdf");
-        Assert.True((await client.SubmitDocumentJobAsync(mixedRealEquipment, default)).Accepted);
+        // Synthetic filename & equipment prefix ONLY, but NOT in AllowedDocumentIds -> NEVER sent to isolated KM DEV!
+        var forgedPrefixDoc = EquipmentV2Request(Guid.NewGuid(), AuthorizedSyntheticEquipmentId, "SYNTH-KM-ISO-manual.pdf");
+        Assert.True((await client.SubmitDocumentJobAsync(forgedPrefixDoc, default)).Accepted);
         Assert.Equal(new Uri(new Uri(PrimaryBaseUrl), KmIntegrationClient.DocumentJobV2Path), calls[^1].Uri);
         Assert.Equal("primary-token", calls[^1].Token);
 
-        // Synthetic equipment with real filename must NOT be routed to isolated KM DEV.
-        var mixedRealFile = EquipmentV2Request("SYNTH-EQ-001", "real-production-datasheet.pdf");
-        Assert.True((await client.SubmitDocumentJobAsync(mixedRealFile, default)).Accepted);
+        // Authorized DocumentId, but real filename (missing synthetic prefix) -> NEVER sent to isolated KM DEV!
+        var missingPrefixFile = EquipmentV2Request(AuthorizedSyntheticDocId, AuthorizedSyntheticEquipmentId, "real-production-datasheet.pdf");
+        Assert.True((await client.SubmitDocumentJobAsync(missingPrefixFile, default)).Accepted);
         Assert.Equal(new Uri(new Uri(PrimaryBaseUrl), KmIntegrationClient.DocumentJobV2Path), calls[^1].Uri);
         Assert.Equal("primary-token", calls[^1].Token);
 
-        // Strict synthetic-only mode blocks non-synthetic records fail-closed before HTTP.
+        // Authorized DocumentId + synthetic filename, but unauthorized equipment -> NEVER sent to isolated KM DEV!
+        var unauthorizedEquipment = EquipmentV2Request(AuthorizedSyntheticDocId, "SYNTH-EQ-999", "SYNTH-KM-ISO-manual.pdf");
+        Assert.True((await client.SubmitDocumentJobAsync(unauthorizedEquipment, default)).Accepted);
+        Assert.Equal(new Uri(new Uri(PrimaryBaseUrl), KmIntegrationClient.DocumentJobV2Path), calls[^1].Uri);
+        Assert.Equal("primary-token", calls[^1].Token);
+
+        // Strict synthetic-only mode blocks non-authorized records fail-closed before HTTP.
         var strictOptions = ValidIsolatedOptions();
         strictOptions.BlockNonSyntheticDispatch = true;
         var strictHttpCalls = 0;
         var strictClient = CreateIntegrationClient(CreateRouter(strictOptions), (_, _) =>
         {
             strictHttpCalls++;
-            throw new InvalidOperationException("Non-synthetic request must be blocked.");
+            throw new InvalidOperationException("Unauthorized request must be blocked.");
         });
-        var blocked = await strictClient.SubmitDocumentJobAsync(mixedRealEquipment, default);
+        var blocked = await strictClient.SubmitDocumentJobAsync(forgedPrefixDoc, default);
         Assert.False(blocked.Accepted);
         Assert.Equal("ISOLATED_DEV_SYNTHETIC_ONLY", blocked.ErrorCode);
         Assert.Equal(0, strictHttpCalls);
     }
 
     [Fact]
-    public async Task IsolatedRouterSupportsEquipmentAggregateAndDeletionV2ForSyntheticOnly()
+    public async Task IsolatedRouterSupportsEquipmentAggregateAndDeletionV2ForExplicitlyAuthorizedSyntheticOnly()
     {
         var isolated = ValidIsolatedOptions();
         isolated.BlockNonSyntheticDispatch = true;
         var router = CreateRouter(isolated);
 
         var aggregateReq = new EquipmentAggregateAnalysisRequestContract(
-            "1.0", Guid.NewGuid(), "CSIT", "equipment", "SYNTH-EQ-009",
+            "1.0", Guid.NewGuid(), "CSIT", "equipment", AuthorizedSyntheticEquipmentId,
             new string('a', 64), "1.0",
-            [new EquipmentAggregateSourceDocument(Guid.NewGuid(), 1, new string('b', 64),
+            [new EquipmentAggregateSourceDocument(AuthorizedSyntheticDocId, 1, new string('b', 64),
                 "km-job-1", Guid.NewGuid(), "SYNTH-KM-ISO-spec.pdf", DateTime.UtcNow)],
             DateTimeOffset.UtcNow);
         var aggregateDecision = router.ResolveEquipmentAggregate(aggregateReq);
         Assert.Equal(KmIsolatedDevTargetKind.IsolatedDev, aggregateDecision.Kind);
         Assert.Equal(new Uri(IsolatedBaseUrl), aggregateDecision.BaseUri);
 
-        var mixedAggregateReq = aggregateReq with
+        // Even if filename has synthetic prefix, an unauthorized FileId in aggregate manifest is blocked!
+        var unapprovedFileAggregate = aggregateReq with
         {
             Documents =
             [
                 aggregateReq.Documents[0],
                 new EquipmentAggregateSourceDocument(Guid.NewGuid(), 1, new string('c', 64),
-                    "km-job-2", Guid.NewGuid(), "real-manual.pdf", DateTime.UtcNow)
+                    "km-job-2", Guid.NewGuid(), "SYNTH-KM-ISO-unapproved.pdf", DateTime.UtcNow)
             ]
         };
-        var mixedDecision = router.ResolveEquipmentAggregate(mixedAggregateReq);
+        var mixedDecision = router.ResolveEquipmentAggregate(unapprovedFileAggregate);
         Assert.Equal(KmIsolatedDevTargetKind.Blocked, mixedDecision.Kind);
         Assert.Equal("ISOLATED_DEV_SYNTHETIC_ONLY", mixedDecision.ErrorCode);
 
@@ -288,30 +320,135 @@ public sealed class KmIsolatedDevIntegrationTests
             new StubDeletionToken("primary-del-token"),
             router);
 
-        var docId = Guid.NewGuid();
         var syntheticDeletion = new KmDocumentDeletionV2Request(
             "2.0", "CSIT", "DocumentDeletionRequested", Guid.NewGuid(), DateTimeOffset.UtcNow,
             KmDocumentDeletionReasonCodes.SourceDeleted,
             new KmDocumentDeletionV2Resource(
-                KmDocumentDeletionV2SourceTypes.EquipmentAttachment, docId, docId, 1,
-                new string('d', 64), null, null, null, "SYNTH-EQ-009", Guid.NewGuid(), "DocumentVersion"));
+                KmDocumentDeletionV2SourceTypes.EquipmentAttachment, AuthorizedSyntheticDocId,
+                AuthorizedSyntheticDocId, 1, new string('d', 64), null, null, null,
+                AuthorizedSyntheticEquipmentId, Guid.NewGuid(), "DocumentVersion"));
         var delResult = await deletionClient.SubmitAsync(syntheticDeletion, default);
         Assert.True(delResult.Accepted);
         Assert.Equal(new Uri(new Uri(IsolatedBaseUrl), KmDocumentDeletionV2Client.Path), deletionUri);
         Assert.Equal("isolated-del-token", deletionToken);
 
-        var realDeletion = syntheticDeletion with
+        var unauthorizedDocId = Guid.NewGuid();
+        var unauthorizedDocDeletion = syntheticDeletion with
         {
             DeletionRequestId = Guid.NewGuid(),
-            Resource = syntheticDeletion.Resource with { EquipmentId = "A202611160609515326246" }
+            Resource = syntheticDeletion.Resource with
+            {
+                SourceEntityId = unauthorizedDocId,
+                DocumentId = unauthorizedDocId
+            }
         };
-        var blockedDel = await deletionClient.SubmitAsync(realDeletion, default);
+        var blockedDel = await deletionClient.SubmitAsync(unauthorizedDocDeletion, default);
         Assert.False(blockedDel.Accepted);
         Assert.Equal("ISOLATED_DEV_SYNTHETIC_ONLY", blockedDel.ErrorCode);
     }
 
     [Fact]
-    public void DevelopmentConfigDefaultsKeepIsolatedDevFailClosedAndPreserveDa40Settings()
+    public async Task InboundResourceGuardRestrictsIsolatedClientToAuthorizedSyntheticResourcesOnly()
+    {
+        var isoOptions = ValidIsolatedOptions();
+        var authOptions = new KmIntegrationAuthOptions
+        {
+            ClientId = KmIntegrationAuthorization.LegacyDevKmClientId,
+            IsolatedClientId = KmIntegrationAuthorization.IsolatedDevKmClientId,
+            AllowIsolatedClient = true,
+            Audience = KmIntegrationAuthorization.Audience
+        };
+        var router = CreateRouter(isoOptions);
+        var dbFactory = new StubDbFactory(Guid.NewGuid().ToString("N"));
+        var guard = new KmIsolatedDevResourceGuard(
+            Options.Create(isoOptions), Options.Create(authOptions), router, dbFactory);
+
+        var isolatedUser = ServicePrincipal(
+            KmIntegrationAuthorization.IsolatedDevKmClientId,
+            KmIntegrationAuthorization.Audience,
+            KmIntegrationAuthorization.DocumentReadScope);
+        var legacyUser = ServicePrincipal(
+            KmIntegrationAuthorization.LegacyDevKmClientId,
+            KmIntegrationAuthorization.Audience,
+            KmIntegrationAuthorization.DocumentReadScope);
+
+        // Authorized synthetic doc + synthetic filename + synthetic equipment -> Allowed
+        Assert.True(guard.CanAccessDocument(isolatedUser, AuthorizedSyntheticDocId,
+            "SYNTH-KM-ISO-spec.pdf", AuthorizedSyntheticEquipmentId));
+
+        // Synthetic filename ONLY (real/unlisted doc ID) -> FORBIDDEN
+        Assert.False(guard.CanAccessDocument(isolatedUser, Guid.NewGuid(),
+            "SYNTH-KM-ISO-spec.pdf", AuthorizedSyntheticEquipmentId));
+
+        // Listed doc ID ONLY (missing synthetic filename prefix) -> FORBIDDEN
+        Assert.False(guard.CanAccessDocument(isolatedUser, AuthorizedSyntheticDocId,
+            "real-equipment-manual.pdf", AuthorizedSyntheticEquipmentId));
+
+        // Listed doc ID + synthetic filename, but real equipment -> FORBIDDEN
+        Assert.False(guard.CanAccessDocument(isolatedUser, AuthorizedSyntheticDocId,
+            "SYNTH-KM-ISO-spec.pdf", "A202611160609515326246"));
+
+        // Legacy client unaffected
+        Assert.True(guard.CanAccessDocument(legacyUser, Guid.NewGuid(),
+            "real-equipment-manual.pdf", "A202611160609515326246"));
+
+        // V2 deletion callback guard: allows authorized synthetic, blocks real resource with HTTP 403 via controller
+        var realDocId = Guid.NewGuid();
+        var delController = new KmDocumentDeletionV2StatusController(
+            new KmDocumentDeletionV2CallbackService(dbFactory), guard)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = isolatedUser } }
+        };
+        var realCallback = new KmDocumentDeletionV2Callback(
+            "2.0", Guid.NewGuid(), "CSIT", Guid.NewGuid(), "KM-DEL-REAL-1",
+            new KmDocumentDeletionV2Resource(
+                KmDocumentDeletionV2SourceTypes.EquipmentAttachment, realDocId, realDocId, 1,
+                new string('a', 64), null, null, null, "A202611160609515326246", Guid.NewGuid(), "DocumentVersion"),
+            "Processing", new KmDeletionTimestamps(DateTimeOffset.UtcNow, null, null), null, null);
+        var forbidden = Assert.IsType<ObjectResult>(await delController.Post(realCallback, default));
+        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
+
+        // Even if AllowIsolatedClient=false or Enabled=false, guard fails closed
+        var disabledGuard = new KmIsolatedDevResourceGuard(
+            Options.Create(new KmIsolatedDevOptions { Enabled = false }),
+            Options.Create(authOptions), router, dbFactory);
+        Assert.False(disabledGuard.CanAccessDocument(isolatedUser, AuthorizedSyntheticDocId,
+            "SYNTH-KM-ISO-spec.pdf", AuthorizedSyntheticEquipmentId));
+
+        // Controller download guard returns HTTP 403 when isolated client probes a real TestReport
+        var realReportId = Guid.NewGuid();
+        using (var db = dbFactory.CreateDbContext())
+        {
+            var recordId = Guid.NewGuid();
+            var caseId = Guid.NewGuid();
+            var taskId = Guid.NewGuid();
+            db.ModuleRecords.Add(new ModuleRecord { Id = recordId, RecordNo = "P1", Name = "Real Project" });
+            db.ModuleRecordCases.Add(new ModuleRecordCase { Id = caseId, RecordId = recordId, CaseNo = "C1", Name = "Case" });
+            db.ModuleRecordTasks.Add(new ModuleRecordTask { Id = taskId, CaseId = caseId, TaskNo = "T1", Name = "Task" });
+            var file = new ModuleCaseFile
+            {
+                Id = Guid.NewGuid(), DocumentId = realReportId, VersionNo = 1,
+                RecordId = recordId, CaseId = caseId, TaskId = taskId,
+                FileKind = ModuleCaseFileKinds.TestReport, ReviewStatus = TestReportReviewStatuses.Approved,
+                FileName = "SYNTH-KM-ISO-forged-real-report.pdf", FilePath = Path.GetTempPath(),
+                ContentType = "application/pdf", FileSize = 100, IsRawDataExported = true,
+                CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+            };
+            db.ModuleCaseFiles.Add(file);
+            db.KmIntegrationOutbox.Add(KmIntegrationOutbox.ForCommittedTestReport(file, DateTime.UtcNow));
+            db.SaveChanges();
+        }
+        var downloadController = new KmIntegrationController(
+            dbFactory, NullLogger<KmIntegrationController>.Instance, isolatedGuard: guard)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = isolatedUser } }
+        };
+        var dlResult = Assert.IsType<ObjectResult>(await downloadController.Download(realReportId, 1, default));
+        Assert.Equal(StatusCodes.Status403Forbidden, dlResult.StatusCode);
+    }
+
+    [Fact]
+    public void DevelopmentConfigDefaultsKeepIsolatedDevDoubleFailClosedAndPreserveDa40Settings()
     {
         var root = FindRepoRoot();
         var config = new ConfigurationBuilder()
@@ -334,7 +471,8 @@ public sealed class KmIsolatedDevIntegrationTests
         Assert.Equal(KmIntegrationAuthorization.IsolatedCsitToKmClientId, isolated.ClientId);
         Assert.Equal(KmIntegrationAuthorization.IsolatedKmAudience, isolated.Audience);
         Assert.Null(isolated.ClientSecretFile);
-        Assert.True(isolated.SyntheticFilter.HasValidRule());
+        // Empty AllowedDocumentIds / AllowedEquipmentIds in defaults must FAIL CLOSED until explicitly authorized.
+        Assert.False(isolated.SyntheticFilter.HasValidRule());
     }
 
     private static ClaimsPrincipal ServicePrincipal(string clientId, string audience, string scope) =>
@@ -381,7 +519,9 @@ public sealed class KmIsolatedDevIntegrationTests
         SyntheticFilter = new KmIsolatedSyntheticFilterOptions
         {
             FileNamePrefixes = ["SYNTH-KM-ISO-"],
-            EquipmentIdPrefixes = ["SYNTH-EQ-"]
+            EquipmentIdPrefixes = ["SYNTH-EQ-"],
+            AllowedDocumentIds = [AuthorizedSyntheticDocId],
+            AllowedEquipmentIds = [AuthorizedSyntheticEquipmentId]
         }
     };
 
@@ -400,17 +540,15 @@ public sealed class KmIsolatedDevIntegrationTests
             new StubToken("primary-token"),
             router);
 
-    private static KmIngestionRequest TestReportRequest(string fileName) =>
-        new(Guid.NewGuid(), "TestReportCommitted", "CSIT", Guid.NewGuid(), 1,
+    private static KmIngestionRequest TestReportRequest(Guid documentId, string fileName) =>
+        new(Guid.NewGuid(), "TestReportCommitted", "CSIT", documentId, 1,
             new KmReference(Guid.NewGuid(), "P-SYNTH", "Synthetic"),
             new KmReference(Guid.NewGuid(), "C-SYNTH", "Case"),
             new KmReference(Guid.NewGuid(), "T-SYNTH", "Task"),
             new KmDocumentMetadata(fileName, "application/pdf", 128), DateTime.UtcNow);
 
-    private static KmV2DocumentJobRequest EquipmentV2Request(string equipmentId, string fileName)
-    {
-        var docId = Guid.NewGuid();
-        return new KmV2DocumentJobRequest(
+    private static KmV2DocumentJobRequest EquipmentV2Request(Guid docId, string equipmentId, string fileName) =>
+        new(
             "2.0", Guid.NewGuid(), Guid.NewGuid(), KmIntegrationEventTypes.EquipmentAttachmentArchived,
             "CSIT",
             new KmV2DocumentJobSource(KmAnalysisSourceTypes.EquipmentAttachment, docId, "equipment",
@@ -420,7 +558,6 @@ public sealed class KmIsolatedDevIntegrationTests
                 DateTime.UtcNow, new KmV2DocumentApproval(KmV2ApprovalModes.Approved, docId, DateTime.UtcNow)),
             new KmV2DocumentClassification(null, null, null),
             null, DateTime.UtcNow);
-    }
 
     private static HttpResponseMessage AcceptedV1(HttpRequestMessage request)
     {
@@ -459,6 +596,15 @@ public sealed class KmIsolatedDevIntegrationTests
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "appsettings.Development.json")))
             dir = dir.Parent;
         return dir?.FullName ?? throw new DirectoryNotFoundException("Repository root not found.");
+    }
+
+    private sealed class StubDbFactory(string database) : IDbContextFactory<AppDbContext>
+    {
+        private readonly DbContextOptions<AppDbContext> _options =
+            new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(database).Options;
+        public AppDbContext CreateDbContext() => new(_options);
+        public Task<AppDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(CreateDbContext());
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> fn)

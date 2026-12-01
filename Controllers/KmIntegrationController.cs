@@ -22,7 +22,8 @@ public sealed class KmIntegrationController(
     IDbContextFactory<AppDbContext> dbFactory,
     ILogger<KmIntegrationController> logger,
     IOptions<DocumentStorageOptions>? storageOptions = null,
-    IOptions<DocumentStagingOptions>? stagingOptions = null) : ControllerBase
+    IOptions<DocumentStagingOptions>? stagingOptions = null,
+    KmIsolatedDevResourceGuard? isolatedGuard = null) : ControllerBase
 {
     private static readonly JsonSerializerOptions CallbackJson = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> DocumentTypes =
@@ -49,6 +50,9 @@ public sealed class KmIntegrationController(
             !await db.PendingSubmissions.AsNoTracking().AnyAsync(x =>
                 x.Id == file.Id && x.Status != ApprovalStatus.Committed, cancellationToken))
         {
+            if (isolatedGuard is not null &&
+                !isolatedGuard.CanAccessDocument(User, documentId, file.FileName))
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
             var path = Path.Combine(file.FilePath, file.FileName);
             return OpenFile(path, file.ContentType, file.FileName);
         }
@@ -70,6 +74,9 @@ public sealed class KmIntegrationController(
                 x.SourceEntityId == attachment.Id && x.DocumentId == documentId && x.Version == version,
                 cancellationToken))
             return NotFound();
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, documentId, attachment.DocumentLibraryFile.OriginalFileName))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
 
         var root = storageOptions?.Value.RootPath?.Trim();
         if (string.IsNullOrWhiteSpace(root)) return NotFound();
@@ -148,6 +155,10 @@ public sealed class KmIntegrationController(
         if (linkedRecordId is { } recordId &&
             await VerificationCaseDeletionHold.IsActiveAsync(db, recordId, cancellationToken))
             return NotFound();
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, documentFileId, file.OriginalFileName,
+                alternateDocumentId: file.DocumentId))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
 
         string path;
         try { path = ResolveDocumentPath(file); }
@@ -205,6 +216,9 @@ public sealed class KmIntegrationController(
                 callback.JobId, callback.DocumentId, callback.Version);
             return Conflict(new { error = "callback_mismatch" });
         }
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, callback.DocumentId, row.FileName))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
         if (row.SourceEntityType == KmIntegrationSourceEntityTypes.VendorFile &&
             await db.VendorFileDeletionJobs.AsNoTracking().AnyAsync(x =>
                 x.VendorFileId == row.SourceEntityId, cancellationToken) ||
@@ -290,6 +304,9 @@ public sealed class KmIntegrationController(
                  x.Status == KmIntegrationStatus.Failed),
                 cancellationToken))
             return NotFound();
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, vendorFileId, file.OriginalFileName))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
         string path;
         try { path = ManagedAssetFileStorage.FullPath(file.FolderPath, file.StoredFileName); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
@@ -345,6 +362,9 @@ public sealed class KmIntegrationController(
                  x.Status == KmIntegrationStatus.Processing || x.Status == KmIntegrationStatus.Completed ||
                  x.Status == KmIntegrationStatus.Failed), cancellationToken))
             return NotFound();
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, apparatusFileId, originalName, file.ApparatusId))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
         var path = Path.Combine(file.FilePath, file.FileName);
         if (!System.IO.File.Exists(path)) return NotFound();
         try
@@ -400,6 +420,10 @@ public sealed class KmIntegrationController(
         if (file?.Apparatus is null || file.Apparatus.ModuleCode != "equipment" ||
             file.ArchiveStatus != FileArchiveStatuses.Archived)
             return Conflict(new { error = "document_unavailable" });
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, callback.DocumentId,
+                file.OriginalFileName ?? file.FileName, file.ApparatusId))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
 
         try
         {
@@ -488,6 +512,9 @@ public sealed class KmIntegrationController(
                 callback.KmJobId, callback.DocumentFileId, callback.CsitJobId);
             return Conflict(new { error = "callback_mismatch" });
         }
+        if (isolatedGuard is not null &&
+            !isolatedGuard.CanAccessDocument(User, callback.DocumentFileId, row.FileName))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "isolated_resource_forbidden" });
 
         // A concurrent duplicate can pass the optimistic receipt lookup while the
         // first request is waiting for this outbox lock. Re-read after acquiring

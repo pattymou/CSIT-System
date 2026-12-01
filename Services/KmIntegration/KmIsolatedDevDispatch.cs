@@ -1,4 +1,8 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using SIT.DepartmentSystem.Web.Data;
 
 namespace SIT.DepartmentSystem.Web.Services.KmIntegration;
 
@@ -37,6 +41,12 @@ public sealed class KmIsolatedDevOptions
     };
 }
 
+/// <summary>
+/// Dual-factor synthetic resource authorization for isolated KM DEV.
+/// Never authorizes a resource by filename or equipment name prefix alone:
+/// every document must be explicitly listed in AllowedDocumentIds AND match FileNamePrefixes (when filename is present),
+/// and every equipment must be explicitly listed in AllowedEquipmentIds AND match EquipmentIdPrefixes.
+/// </summary>
 public sealed class KmIsolatedSyntheticFilterOptions
 {
     public const int MinimumPrefixLength = 4;
@@ -59,14 +69,22 @@ public sealed class KmIsolatedSyntheticFilterOptions
             eqIds.Any(string.IsNullOrWhiteSpace))
             return false;
 
-        return filePrefixes.Length > 0 || equipmentPrefixes.Length > 0 ||
-            docIds.Length > 0 || eqIds.Length > 0;
+        // Require explicit authorized IDs paired with synthetic prefixes (fail-closed against prefix-only configs).
+        var hasValidDocumentRule = docIds.Length > 0 && filePrefixes.Length > 0;
+        var hasValidEquipmentRule = eqIds.Length > 0 && equipmentPrefixes.Length > 0 &&
+            eqIds.All(id => equipmentPrefixes.Any(p =>
+                id.Trim().StartsWith(p.Trim(), StringComparison.OrdinalIgnoreCase)));
+
+        return hasValidDocumentRule || hasValidEquipmentRule;
     }
 
-    public bool MatchesDocument(Guid? documentId, string? fileName)
+    public bool MatchesDocument(Guid? documentId, string? fileName, bool requireFileNamePrefix = true)
     {
-        if (documentId is { } id && id != Guid.Empty &&
-            (AllowedDocumentIds ?? []).Contains(id))
+        if (documentId is not { } id || id == Guid.Empty)
+            return false;
+        if (!(AllowedDocumentIds ?? []).Contains(id))
+            return false;
+        if (!requireFileNamePrefix)
             return true;
 
         var trimmed = Path.GetFileName(fileName?.Trim());
@@ -84,9 +102,10 @@ public sealed class KmIsolatedSyntheticFilterOptions
         if (string.IsNullOrWhiteSpace(trimmed))
             return false;
 
-        if ((AllowedEquipmentIds ?? []).Any(id =>
-                string.Equals(id?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)))
-            return true;
+        var idAllowed = (AllowedEquipmentIds ?? []).Any(id =>
+            string.Equals(id?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
+        if (!idAllowed)
+            return false;
 
         return (EquipmentIdPrefixes ?? []).Any(prefix =>
             IsValidPrefix(prefix) &&
@@ -185,13 +204,13 @@ public sealed class KmIsolatedDevDispatchRouter(
     public KmIsolatedDevRouteDecision ResolveIngestion(KmIngestionRequest request) =>
         Resolve(isSynthetic: request is not null &&
             (isolated.Value.SyntheticFilter ?? new()).MatchesDocument(
-                request.DocumentId, request.Document?.FileName),
+                request.DocumentId, request.Document?.FileName, requireFileNamePrefix: true),
             isDeletion: false);
 
     public KmIsolatedDevRouteDecision ResolveDocumentLibrary(DocumentLibraryIngestionRequest request) =>
         Resolve(isSynthetic: request is not null &&
             (isolated.Value.SyntheticFilter ?? new()).MatchesDocument(
-                request.DocumentFileId, request.File?.OriginalFileName),
+                request.DocumentFileId, request.File?.OriginalFileName, requireFileNamePrefix: true),
             isDeletion: false);
 
     public KmIsolatedDevRouteDecision ResolveDocumentJobV2(KmV2DocumentJobRequest request)
@@ -200,7 +219,8 @@ public sealed class KmIsolatedDevDispatchRouter(
         var synthetic = false;
         if (request is not null)
         {
-            var docMatch = filter.MatchesDocument(request.Document?.Id, request.Document?.OriginalFileName);
+            var docMatch = filter.MatchesDocument(
+                request.Document?.Id, request.Document?.OriginalFileName, requireFileNamePrefix: true);
             synthetic = !string.IsNullOrWhiteSpace(request.Source?.EquipmentId)
                 ? docMatch && filter.MatchesEquipment(request.Source.EquipmentId)
                 : docMatch;
@@ -211,9 +231,12 @@ public sealed class KmIsolatedDevDispatchRouter(
     public KmIsolatedDevRouteDecision ResolveMetadataChange(KmMetadataChangeRequest request)
     {
         var filter = isolated.Value.SyntheticFilter ?? new();
+        var hasDisplayName = !string.IsNullOrWhiteSpace(request?.Attributes?.DisplayName);
         var synthetic = request is not null &&
-            (filter.MatchesDocument(request.DocumentId, request.Attributes?.DisplayName) ||
-             filter.MatchesDocument(request.SourceEntityId, null));
+            (filter.MatchesDocument(request.DocumentId, request.Attributes?.DisplayName,
+                requireFileNamePrefix: hasDisplayName) ||
+             filter.MatchesDocument(request.SourceEntityId, request.Attributes?.DisplayName,
+                requireFileNamePrefix: hasDisplayName));
         return Resolve(synthetic, isDeletion: false);
     }
 
@@ -224,7 +247,7 @@ public sealed class KmIsolatedDevDispatchRouter(
         var synthetic = request is not null &&
             filter.MatchesEquipment(request.ApparatusId) &&
             request.Documents is { Count: > 0 } &&
-            request.Documents.All(d => filter.MatchesDocument(d.FileId, d.FileName));
+            request.Documents.All(d => filter.MatchesDocument(d.FileId, d.FileName, requireFileNamePrefix: true));
         return Resolve(synthetic, isDeletion: false);
     }
 
@@ -232,7 +255,8 @@ public sealed class KmIsolatedDevDispatchRouter(
     {
         var filter = isolated.Value.SyntheticFilter ?? new();
         var documentId = request?.Resource?.DocumentFileId ?? request?.Resource?.DocumentId;
-        var synthetic = documentId is { } id && filter.MatchesDocument(id, null);
+        var synthetic = documentId is { } id &&
+            filter.MatchesDocument(id, null, requireFileNamePrefix: false);
         return Resolve(synthetic, isDeletion: true);
     }
 
@@ -242,16 +266,10 @@ public sealed class KmIsolatedDevDispatchRouter(
         var synthetic = false;
         if (request?.Resource is { } resource)
         {
-            if (!string.IsNullOrWhiteSpace(resource.EquipmentId))
-            {
-                var docFilterEnforced = (filter.AllowedDocumentIds ?? []).Length > 0;
-                synthetic = filter.MatchesEquipment(resource.EquipmentId) &&
-                    (!docFilterEnforced || filter.MatchesDocument(resource.DocumentId, null));
-            }
-            else
-            {
-                synthetic = filter.MatchesDocument(resource.DocumentId, null);
-            }
+            var docAllowed = filter.MatchesDocument(resource.DocumentId, null, requireFileNamePrefix: false);
+            synthetic = !string.IsNullOrWhiteSpace(resource.EquipmentId)
+                ? docAllowed && filter.MatchesEquipment(resource.EquipmentId)
+                : docAllowed;
         }
         return Resolve(synthetic, isDeletion: true);
     }
@@ -270,7 +288,7 @@ public sealed class KmIsolatedDevDispatchRouter(
             return options.BlockNonSyntheticDispatch
                 ? KmIsolatedDevRouteDecision.Blocked(
                     "ISOLATED_DEV_SYNTHETIC_ONLY",
-                    "Isolated KM DEV dispatch only permits explicitly identified synthetic test data.")
+                    "Isolated KM DEV dispatch only permits explicitly authorized synthetic test data.")
                 : KmIsolatedDevRouteDecision.Primary();
         }
 
@@ -353,7 +371,7 @@ public sealed class KmIsolatedDevDispatchRouter(
         if (options.SyntheticFilter is null || !options.SyntheticFilter.HasValidRule())
         {
             errorCode = "ISOLATED_DEV_SYNTHETIC_FILTER_REQUIRED";
-            errorMessage = "Isolated KM DEV requires at least one valid synthetic data filter rule.";
+            errorMessage = "Isolated KM DEV requires explicit authorized synthetic resource IDs paired with synthetic prefixes.";
             return false;
         }
 
@@ -372,5 +390,162 @@ public sealed class KmIsolatedDevDispatchRouter(
             return false;
         }
         return true;
+    }
+}
+
+/// <summary>
+/// Inbound resource-level isolation guard for km-csit-integration-dev-iso.
+/// Legacy km-csit-integration-dev callers pass through unchanged; isolated callers
+/// are restricted strictly to explicitly authorized synthetic documents and equipment.
+/// </summary>
+public sealed class KmIsolatedDevResourceGuard(
+    IOptions<KmIsolatedDevOptions> isolated,
+    IOptions<KmIntegrationAuthOptions> auth,
+    KmIsolatedDevDispatchRouter router,
+    IDbContextFactory<AppDbContext>? dbFactory = null)
+{
+    public static bool IsIsolatedCaller(ClaimsPrincipal? user) =>
+        string.Equals(user?.FindFirst("client_id")?.Value,
+            KmIntegrationAuthorization.IsolatedDevKmClientId,
+            StringComparison.Ordinal);
+
+    private bool TryGetAuthorizedFilter(ClaimsPrincipal? user, out KmIsolatedSyntheticFilterOptions? filter)
+    {
+        filter = null;
+        if (!IsIsolatedCaller(user))
+            return true;
+
+        var iso = isolated.Value;
+        if (!iso.Enabled || !auth.Value.AllowIsolatedClient ||
+            !router.TryValidateConfiguration(iso, out _, out _, out _))
+            return false;
+
+        filter = iso.SyntheticFilter;
+        return filter is not null && filter.HasValidRule();
+    }
+
+    public bool CanAccessDocument(ClaimsPrincipal? user, Guid documentId, string? fileName,
+        string? equipmentId = null, Guid? alternateDocumentId = null)
+    {
+        if (!TryGetAuthorizedFilter(user, out var filter)) return false;
+        if (filter is null) return true; // Legacy caller
+
+        var docMatched = filter.MatchesDocument(documentId, fileName, requireFileNamePrefix: true) ||
+            (alternateDocumentId is { } alt && alt != Guid.Empty &&
+             filter.MatchesDocument(alt, fileName, requireFileNamePrefix: true));
+        if (!docMatched) return false;
+
+        return string.IsNullOrWhiteSpace(equipmentId) || filter.MatchesEquipment(equipmentId);
+    }
+
+    public async Task<bool> CanAccessV2DocumentCallbackAsync(ClaimsPrincipal? user,
+        Guid eventId, Guid csitJobId, Guid documentId, string? sourceType, Guid sourceEntityId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetAuthorizedFilter(user, out var filter)) return false;
+        if (filter is null) return true;
+        if (dbFactory is null) return false;
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var outbox = await db.KmIntegrationOutbox.AsNoTracking()
+            .SingleOrDefaultAsync(x =>
+                (csitJobId != Guid.Empty && x.Id == csitJobId) ||
+                (eventId != Guid.Empty && x.EventId == eventId),
+                cancellationToken);
+        if (outbox is null || outbox.DocumentId != documentId) return false;
+        if (!filter.MatchesDocument(documentId, outbox.FileName, requireFileNamePrefix: true))
+            return false;
+
+        if (string.Equals(sourceType, KmAnalysisSourceTypes.EquipmentAttachment, StringComparison.Ordinal))
+        {
+            var apparatusId = await db.ApparatusFiles.AsNoTracking()
+                .Where(x => x.Id == sourceEntityId)
+                .Select(x => x.ApparatusId)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (!filter.MatchesEquipment(apparatusId)) return false;
+        }
+        return true;
+    }
+
+    public async Task<bool> CanAccessMetadataChangeCallbackAsync(ClaimsPrincipal? user,
+        Guid changeId, CancellationToken cancellationToken)
+    {
+        if (!TryGetAuthorizedFilter(user, out var filter)) return false;
+        if (filter is null) return true;
+        if (dbFactory is null || changeId == Guid.Empty) return false;
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var change = await db.KmMetadataChanges.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.ChangeId == changeId, cancellationToken);
+        if (change is null) return false;
+        if (!filter.MatchesDocument(change.DocumentId, null, requireFileNamePrefix: false))
+            return false;
+
+        if (string.Equals(change.SourceType, KmAnalysisSourceTypes.EquipmentAttachment, StringComparison.Ordinal))
+        {
+            var file = await db.ApparatusFiles.AsNoTracking()
+                .Where(x => x.Id == change.SourceEntityId)
+                .Select(x => new { x.ApparatusId, Name = x.OriginalFileName ?? x.FileName })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (file is null || !filter.MatchesEquipment(file.ApparatusId) ||
+                !filter.MatchesDocument(change.DocumentId, file.Name, requireFileNamePrefix: true))
+                return false;
+        }
+        return true;
+    }
+
+    public async Task<bool> CanAccessEquipmentAggregateCallbackAsync(ClaimsPrincipal? user,
+        EquipmentAggregateAnalysisCallback? callback, CancellationToken cancellationToken)
+    {
+        if (!TryGetAuthorizedFilter(user, out var filter)) return false;
+        if (filter is null) return true;
+        if (callback is null || dbFactory is null || !filter.MatchesEquipment(callback.ApparatusId))
+            return false;
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var req = await db.EquipmentAggregateAnalysisRequests.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == callback.RequestId, cancellationToken);
+        if (req is null || !filter.MatchesEquipment(req.ApparatusId)) return false;
+
+        var docs = JsonSerializer.Deserialize<List<EquipmentAggregateSourceDocument>>(
+            req.SourceDocumentsJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        return docs is { Count: > 0 } &&
+            docs.All(d => filter.MatchesDocument(d.FileId, d.FileName, requireFileNamePrefix: true));
+    }
+
+    public async Task<bool> CanAccessV1DeletionCallbackAsync(ClaimsPrincipal? user,
+        KmDeletionCallback? callback, CancellationToken cancellationToken)
+    {
+        if (!TryGetAuthorizedFilter(user, out var filter)) return false;
+        if (filter is null) return true;
+        if (callback?.Resource is null) return false;
+
+        var docId = callback.Resource.DocumentFileId ?? callback.Resource.DocumentId;
+        if (!filter.MatchesDocument(docId, null, requireFileNamePrefix: false))
+            return false;
+
+        if (dbFactory is null) return true;
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        if (callback.Resource.SourceType == "DocumentLibraryFile" && callback.Resource.DocumentFileId is { } dfId)
+        {
+            var name = await db.DocumentLibraryFiles.AsNoTracking()
+                .Where(x => x.Id == dfId)
+                .Select(x => x.OriginalFileName)
+                .SingleOrDefaultAsync(cancellationToken);
+            return name is null || filter.MatchesDocument(dfId, name, requireFileNamePrefix: true);
+        }
+        return true;
+    }
+
+    public bool CanAccessV2DeletionCallback(ClaimsPrincipal? user, KmDocumentDeletionV2Callback? callback)
+    {
+        if (!TryGetAuthorizedFilter(user, out var filter)) return false;
+        if (filter is null) return true;
+        if (callback?.Resource is null) return false;
+
+        var docAllowed = filter.MatchesDocument(callback.Resource.DocumentId, null, requireFileNamePrefix: false);
+        if (!docAllowed) return false;
+        return string.IsNullOrWhiteSpace(callback.Resource.EquipmentId) ||
+            filter.MatchesEquipment(callback.Resource.EquipmentId);
     }
 }
