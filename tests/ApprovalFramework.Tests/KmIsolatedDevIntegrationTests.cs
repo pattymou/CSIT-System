@@ -19,7 +19,7 @@ namespace ApprovalFramework.Tests;
 public sealed class KmIsolatedDevIntegrationTests
 {
     private const string PrimaryBaseUrl = "https://km-dev-da40.duckdns.org:3030";
-    private const string IsolatedBaseUrl = "https://km-dev-da40.duckdns.org:28443";
+    private const string IsolatedBaseUrl = "https://km-dev-iso.duckdns.org:28443";
     private const string Authority = "https://csit-identity-dev.duckdns.org:7443/";
     private const string TokenEndpoint = "https://csit-identity-dev.duckdns.org:7443/connect/token";
     private static readonly string PrimarySecretPath = Path.Combine(Path.GetTempPath(), "csit-primary-da40.secret");

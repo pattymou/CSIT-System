@@ -130,7 +130,7 @@ PR [#9](https://github.com/pattymou/CSIT-System/pull/9) 是較早的負載 workf
   - CSIT DEV：`https://csit-dev-da40.duckdns.org:7443/`（使用者入口）與 `https://csit-dev-da40.duckdns.org:7444`（M2M 服務回呼入口），由 `CSIT DEV Ready Watcher` 自動部署。
   - Production `5010` 維持獨立不受影響。
 - **既有 KM（DA40／TEST）**：`https://km-dev-da40.duckdns.org:3030`（含 DA40／TEST 資料區；Internal Workspace DEV 的「進入 KM」目前導向 `https://km-dev-da40.duckdns.org:3030/oidc/login`）。
-- **新隔離 KM DEV（`spark-7546.askey.csit` / LAN `172.14.1.170` / Tailscale `100.65.63.58`）**：`https://km-dev-da40.duckdns.org:28443/control-login.html`（Runtime SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，已完成 Phase 6 自動部署與 Phase 7 隔離四庫 Stub E2E；`172.14.1.170:3030` 已可自 `ATP-CSITP01` 同網段直連，`:28443` 尚未綁定於 LAN 介面 `172.14.1.170`）。
+- **新隔離 KM DEV（`spark-7546.askey.csit` / LAN `172.14.1.170:28443`）**：建議正式內網網址 `https://km-dev-iso.duckdns.org:28443`（不改既有 `km-dev-da40.duckdns.org`）；Shared Identity `km-dev-iso` Redirect URI 已對齊 `https://km-dev-iso.duckdns.org:28443/oidc/callback`，`km-dev-iso` 與 `km-csit-integration-dev-iso` Secret 已以 KM `age` 公鑰加密交付；專屬合成聯測資源（設備 `SYNTH-EQ-DEV-ISO-001`、廠商 `SYNTH-VENDOR-DEV-ISO-001` 與 3 份 `SYNTH-KM-ISO-*.pdf`）已於 CSIT DEV 預備完成，待 KM 完成 `km-dev-iso.duckdns.org` DNS（指向 `172.14.1.170`）、DNS-01 TLS 憑證與密文匯入前維持 Fail-closed。
 - **隔離 KM DEV 專用 M2M 契約（不共用 DA40／正式 Secret）**：
   - CSIT → KM Client：`csit-km-ingestion-dev-iso`，KM Audience：`km.integration.dev-iso`，Scope：`km.ingestion.submit`。
   - KM → CSIT Client：`km-csit-integration-dev-iso`，CSIT Callback Audience：`csit.integration.dev`（共用 CSIT DEV 資源伺服器 Audience，並於 `KmServicePrincipalHandler` 嚴格檢查 `client_id == sub`、`principal_type=service` 與端點最小 Scope：`csit.document.read`、`csit.ingestion.status.write`、`csit.km.status.write`、`csit.km.deletion-status.write`）。
