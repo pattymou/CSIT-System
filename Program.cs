@@ -230,26 +230,52 @@ builder.Services.Configure<KmIntegrationOptions>(builder.Configuration.GetSectio
 builder.Services.Configure<KmDeletionOptions>(builder.Configuration.GetSection(KmDeletionOptions.SectionName));
 builder.Services.Configure<KmIntegrationAuthOptions>(builder.Configuration.GetSection(KmIntegrationAuthOptions.SectionName));
 builder.Services.Configure<KmIntegrationM2MOptions>(builder.Configuration.GetSection(KmIntegrationM2MOptions.SectionName));
+builder.Services.Configure<KmIsolatedDevOptions>(builder.Configuration.GetSection(KmIsolatedDevOptions.SectionName));
 builder.Services.Configure<EquipmentAggregateAnalysisOptions>(builder.Configuration.GetSection(EquipmentAggregateAnalysisOptions.SectionName));
 builder.Services.PostConfigure<KmIntegrationM2MOptions>(options =>
+    options.Authority = builder.Configuration["SharedIdentity:Authority"]);
+builder.Services.PostConfigure<KmIsolatedDevOptions>(options =>
     options.Authority = builder.Configuration["SharedIdentity:Authority"]);
 builder.Services.AddSingleton<IAuthorizationHandler, KmServicePrincipalHandler>();
 var m2mConfiguration = builder.Configuration.GetSection(KmIntegrationM2MOptions.SectionName)
     .Get<KmIntegrationM2MOptions>();
 if (m2mConfiguration is not null)
     m2mConfiguration.Authority = builder.Configuration["SharedIdentity:Authority"];
+var isolatedDevConfiguration = builder.Configuration.GetSection(KmIsolatedDevOptions.SectionName)
+    .Get<KmIsolatedDevOptions>();
+if (isolatedDevConfiguration is not null)
+    isolatedDevConfiguration.Authority = builder.Configuration["SharedIdentity:Authority"];
 builder.Services.AddSingleton(TimeProvider.System);
-if (useSharedIdentity && m2mConfiguration?.IsConfigured == true)
+if (useSharedIdentity && (m2mConfiguration?.IsConfigured == true ||
+    isolatedDevConfiguration is { Enabled: true, IsM2MConfigured: true }))
 {
     builder.Services.AddHttpClient(ClientCredentialsKmIntegrationAccessTokenProvider.HttpClientName,
             http => http.Timeout = TimeSpan.FromSeconds(15))
         .RedactLoggedHeaders(_ => true);
+}
+if (useSharedIdentity && m2mConfiguration?.IsConfigured == true)
+{
     builder.Services.AddSingleton<IKmIntegrationAccessTokenProvider,
         ClientCredentialsKmIntegrationAccessTokenProvider>();
 }
 else
     builder.Services.AddSingleton<IKmIntegrationAccessTokenProvider,
         UnavailableKmIntegrationAccessTokenProvider>();
+if (useSharedIdentity && isolatedDevConfiguration is { Enabled: true, IsM2MConfigured: true })
+{
+    builder.Services.AddSingleton<IKmIsolatedDevAccessTokenProvider,
+        ClientCredentialsKmIsolatedDevAccessTokenProvider>();
+    builder.Services.AddSingleton<IKmIsolatedDevDeletionAccessTokenProvider,
+        ClientCredentialsKmIsolatedDevDeletionAccessTokenProvider>();
+}
+else
+{
+    builder.Services.AddSingleton<IKmIsolatedDevAccessTokenProvider,
+        UnavailableKmIsolatedDevAccessTokenProvider>();
+    builder.Services.AddSingleton<IKmIsolatedDevDeletionAccessTokenProvider,
+        UnavailableKmIsolatedDevAccessTokenProvider>();
+}
+builder.Services.AddSingleton<KmIsolatedDevDispatchRouter>();
 builder.Services.AddHttpClient<IKmIntegrationClient, KmIntegrationClient>();
 builder.Services.AddSingleton<IKmDeletionAccessTokenProvider, KmDeletionAccessTokenProvider>();
 builder.Services.AddHttpClient<IKmDeletionClient, KmDeletionClient>();

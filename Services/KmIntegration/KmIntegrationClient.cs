@@ -48,7 +48,8 @@ public sealed class UnavailableKmIntegrationAccessTokenProvider : IKmIntegration
 public sealed class KmIntegrationClient(
     HttpClient http,
     IOptions<KmIntegrationOptions> configured,
-    IKmIntegrationAccessTokenProvider tokens) : IKmIntegrationClient
+    IKmIntegrationAccessTokenProvider tokens,
+    KmIsolatedDevDispatchRouter? isolatedDev = null) : IKmIntegrationClient
 {
     public const string IngestionPath = "/api/integrations/csit/v1/ingestion-jobs";
     public const string DocumentLibraryIngestionPath = "/api/integrations/csit/v1/document-library/jobs";
@@ -62,14 +63,30 @@ public sealed class KmIntegrationClient(
         var options = configured.Value;
         if (!options.Enabled)
             return KmDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
-        if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var baseUri) ||
-            baseUri.Scheme != Uri.UriSchemeHttps || baseUri.AbsolutePath != "/" ||
-            !string.IsNullOrEmpty(baseUri.Query) ||
-            !string.IsNullOrEmpty(baseUri.Fragment) || options.TimeoutSeconds <= 0)
-            return KmDeliveryResult.Failure(false, "CONFIGURATION", "KM integration configuration is incomplete.");
+        var route = isolatedDev?.ResolveIngestion(request) ?? KmIsolatedDevRouteDecision.Primary();
+        if (route.Kind == KmIsolatedDevTargetKind.Blocked)
+            return KmDeliveryResult.Failure(false, route.ErrorCode!, route.ErrorMessage!);
+        Uri? baseUri;
+        IKmIntegrationAccessTokenProvider tokenProvider;
+        if (route.Kind == KmIsolatedDevTargetKind.IsolatedDev)
+        {
+            if (options.TimeoutSeconds <= 0)
+                return KmDeliveryResult.Failure(false, "CONFIGURATION", "KM integration configuration is incomplete.");
+            baseUri = route.BaseUri;
+            tokenProvider = route.IngestionTokenProvider!;
+        }
+        else
+        {
+            if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out baseUri) ||
+                baseUri.Scheme != Uri.UriSchemeHttps || baseUri.AbsolutePath != "/" ||
+                !string.IsNullOrEmpty(baseUri.Query) ||
+                !string.IsNullOrEmpty(baseUri.Fragment) || options.TimeoutSeconds <= 0)
+                return KmDeliveryResult.Failure(false, "CONFIGURATION", "KM integration configuration is incomplete.");
+            tokenProvider = tokens;
+        }
 
         string accessToken;
-        try { accessToken = await tokens.GetAccessTokenAsync(cancellationToken); }
+        try { accessToken = await tokenProvider.GetAccessTokenAsync(cancellationToken); }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return KmDeliveryResult.Failure(false, "AUTH_NOT_CONFIGURED", "KM Client Credentials is unavailable.");
@@ -79,7 +96,7 @@ public sealed class KmIntegrationClient(
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
-        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, IngestionPath))
+        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri!, IngestionPath))
         {
             Content = JsonContent.Create(request)
         };
@@ -124,11 +141,12 @@ public sealed class KmIntegrationClient(
         var options = configured.Value;
         if (!options.Enabled)
             return KmDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
-        if (!TryGetBaseUri(options, out var baseUri))
-            return KmDeliveryResult.Failure(false, "CONFIGURATION", "KM integration configuration is incomplete.");
+        if (!TryResolveTarget(options, isolatedDev?.ResolveDocumentLibrary(request),
+                out var baseUri, out var tokenProvider, out var failure))
+            return failure!;
 
         string accessToken;
-        try { accessToken = await tokens.GetAccessTokenAsync(cancellationToken); }
+        try { accessToken = await tokenProvider!.GetAccessTokenAsync(cancellationToken); }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return KmDeliveryResult.Failure(false, "AUTH_NOT_CONFIGURED", "KM Client Credentials is unavailable.");
@@ -198,11 +216,12 @@ public sealed class KmIntegrationClient(
         var options = configured.Value;
         if (requireEnabled && !options.Enabled)
             return KmDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
-        if (!TryGetBaseUri(options, out var baseUri))
-            return KmDeliveryResult.Failure(false, "CONFIGURATION", "KM integration configuration is incomplete.");
+        if (!TryResolveTarget(options, isolatedDev?.ResolveDocumentJobV2(request),
+                out var baseUri, out var tokenProvider, out var failure))
+            return failure!;
 
         string accessToken;
-        try { accessToken = await tokens.GetAccessTokenAsync(cancellationToken); }
+        try { accessToken = await tokenProvider!.GetAccessTokenAsync(cancellationToken); }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return KmDeliveryResult.Failure(false, "AUTH_NOT_CONFIGURED", "KM Client Credentials is unavailable.");
@@ -320,11 +339,11 @@ public sealed class KmIntegrationClient(
         var options = configured.Value;
         if (!options.Enabled)
             return KmDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
-        if (!TryGetBaseUri(options, out var baseUri))
-            return KmDeliveryResult.Failure(false, "CONFIGURATION",
-                "KM integration configuration is incomplete.");
+        if (!TryResolveTarget(options, isolatedDev?.ResolveEquipmentAggregate(request),
+                out var baseUri, out var tokenProvider, out var failure))
+            return failure!;
         string accessToken;
-        try { accessToken = await tokens.GetAccessTokenAsync(cancellationToken); }
+        try { accessToken = await tokenProvider!.GetAccessTokenAsync(cancellationToken); }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return KmDeliveryResult.Failure(false, "AUTH_NOT_CONFIGURED",
@@ -393,11 +412,12 @@ public sealed class KmIntegrationClient(
         var options = configured.Value;
         if (!options.Enabled)
             return KmMetadataChangeDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
-        if (!TryGetBaseUri(options, out var baseUri))
-            return KmMetadataChangeDeliveryResult.Failure(false, "CONFIGURATION",
-                "KM integration configuration is incomplete.");
+        if (!TryResolveTarget(options, isolatedDev?.ResolveMetadataChange(request),
+                out var baseUri, out var tokenProvider, out var failure))
+            return KmMetadataChangeDeliveryResult.Failure(
+                false, failure!.ErrorCode!, failure.ErrorMessage!);
         string accessToken;
-        try { accessToken = await tokens.GetAccessTokenAsync(cancellationToken); }
+        try { accessToken = await tokenProvider!.GetAccessTokenAsync(cancellationToken); }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return KmMetadataChangeDeliveryResult.Failure(false, "AUTH_NOT_CONFIGURED",
@@ -447,6 +467,48 @@ public sealed class KmIntegrationClient(
             return KmMetadataChangeDeliveryResult.Failure(true, "CONNECTION",
                 "KM metadata change connection failed.");
         }
+    }
+
+    private bool TryResolveTarget(
+        KmIntegrationOptions options,
+        KmIsolatedDevRouteDecision? route,
+        out Uri? baseUri,
+        out IKmIntegrationAccessTokenProvider? tokenProvider,
+        out KmDeliveryResult? failure)
+    {
+        var decision = route ?? KmIsolatedDevRouteDecision.Primary();
+        if (decision.Kind == KmIsolatedDevTargetKind.Blocked)
+        {
+            baseUri = null;
+            tokenProvider = null;
+            failure = KmDeliveryResult.Failure(false, decision.ErrorCode!, decision.ErrorMessage!);
+            return false;
+        }
+        if (decision.Kind == KmIsolatedDevTargetKind.IsolatedDev)
+        {
+            if (options.TimeoutSeconds <= 0)
+            {
+                baseUri = null;
+                tokenProvider = null;
+                failure = KmDeliveryResult.Failure(false, "CONFIGURATION",
+                    "KM integration configuration is incomplete.");
+                return false;
+            }
+            baseUri = decision.BaseUri;
+            tokenProvider = decision.IngestionTokenProvider;
+            failure = null;
+            return true;
+        }
+        if (!TryGetBaseUri(options, out baseUri))
+        {
+            tokenProvider = null;
+            failure = KmDeliveryResult.Failure(false, "CONFIGURATION",
+                "KM integration configuration is incomplete.");
+            return false;
+        }
+        tokenProvider = tokens;
+        failure = null;
+        return true;
     }
 
     private static bool TryGetBaseUri(KmIntegrationOptions options, out Uri? baseUri)

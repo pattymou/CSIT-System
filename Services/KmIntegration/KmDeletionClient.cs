@@ -18,7 +18,8 @@ public sealed class KmDocumentDeletionV2Client(
     HttpClient http,
     IOptions<KmIntegrationOptions> integration,
     IOptions<KmDeletionOptions> configured,
-    IKmDeletionAccessTokenProvider tokens) : IKmDocumentDeletionV2Client
+    IKmDeletionAccessTokenProvider tokens,
+    KmIsolatedDevDispatchRouter? isolatedDev = null) : IKmDocumentDeletionV2Client
 {
     public const string Path = "/api/integrations/csit/v2/document-deletions";
 
@@ -29,14 +30,30 @@ public sealed class KmDocumentDeletionV2Client(
         if (!configured.Value.Enabled || string.IsNullOrWhiteSpace(configured.Value.Scope))
             return KmDeletionDeliveryResult.Failure(false, "DISABLED");
         var options = integration.Value;
-        if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var baseUri) ||
-            baseUri.Scheme != Uri.UriSchemeHttps || baseUri.AbsolutePath != "/" ||
-            !string.IsNullOrEmpty(baseUri.Query) || !string.IsNullOrEmpty(baseUri.Fragment) ||
-            options.TimeoutSeconds < 1)
-            return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
+        var route = isolatedDev?.ResolveDeletionV2(request) ?? KmIsolatedDevRouteDecision.Primary();
+        if (route.Kind == KmIsolatedDevTargetKind.Blocked)
+            return KmDeletionDeliveryResult.Failure(false, route.ErrorCode!);
+        Uri? baseUri;
+        IKmDeletionAccessTokenProvider tokenProvider;
+        if (route.Kind == KmIsolatedDevTargetKind.IsolatedDev)
+        {
+            if (options.TimeoutSeconds < 1)
+                return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
+            baseUri = route.BaseUri;
+            tokenProvider = route.DeletionTokenProvider!;
+        }
+        else
+        {
+            if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out baseUri) ||
+                baseUri.Scheme != Uri.UriSchemeHttps || baseUri.AbsolutePath != "/" ||
+                !string.IsNullOrEmpty(baseUri.Query) || !string.IsNullOrEmpty(baseUri.Fragment) ||
+                options.TimeoutSeconds < 1)
+                return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
+            tokenProvider = tokens;
+        }
 
         string token;
-        try { token = await tokens.GetAccessTokenAsync(cancellationToken); }
+        try { token = await tokenProvider.GetAccessTokenAsync(cancellationToken); }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         { return KmDeletionDeliveryResult.Failure(true, "AUTH_UNAVAILABLE"); }
         if (string.IsNullOrWhiteSpace(token))
@@ -44,7 +61,7 @@ public sealed class KmDocumentDeletionV2Client(
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
-        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, Path))
+        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri!, Path))
         {
             Content = JsonContent.Create(request)
         };
@@ -115,7 +132,8 @@ public sealed class KmDeletionClient(
     HttpClient http,
     IOptions<KmIntegrationOptions> integration,
     IOptions<KmDeletionOptions> configured,
-    IKmDeletionAccessTokenProvider tokens) : IKmDeletionClient
+    IKmDeletionAccessTokenProvider tokens,
+    KmIsolatedDevDispatchRouter? isolatedDev = null) : IKmDeletionClient
 {
     public const string Path = "/api/integrations/csit/v1/document-deletions";
 
@@ -126,14 +144,30 @@ public sealed class KmDeletionClient(
         if (!configured.Value.Enabled || string.IsNullOrWhiteSpace(configured.Value.Scope))
             return KmDeletionDeliveryResult.Failure(false, "DISABLED");
         var options = integration.Value;
-        if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var baseUri) ||
-            baseUri.Scheme != Uri.UriSchemeHttps || baseUri.AbsolutePath != "/" ||
-            !string.IsNullOrEmpty(baseUri.Query) || !string.IsNullOrEmpty(baseUri.Fragment) ||
-            options.TimeoutSeconds < 1)
-            return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
+        var route = isolatedDev?.ResolveDeletionV1(request) ?? KmIsolatedDevRouteDecision.Primary();
+        if (route.Kind == KmIsolatedDevTargetKind.Blocked)
+            return KmDeletionDeliveryResult.Failure(false, route.ErrorCode!);
+        Uri? baseUri;
+        IKmDeletionAccessTokenProvider tokenProvider;
+        if (route.Kind == KmIsolatedDevTargetKind.IsolatedDev)
+        {
+            if (options.TimeoutSeconds < 1)
+                return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
+            baseUri = route.BaseUri;
+            tokenProvider = route.DeletionTokenProvider!;
+        }
+        else
+        {
+            if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out baseUri) ||
+                baseUri.Scheme != Uri.UriSchemeHttps || baseUri.AbsolutePath != "/" ||
+                !string.IsNullOrEmpty(baseUri.Query) || !string.IsNullOrEmpty(baseUri.Fragment) ||
+                options.TimeoutSeconds < 1)
+                return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
+            tokenProvider = tokens;
+        }
 
         string token;
-        try { token = await tokens.GetAccessTokenAsync(cancellationToken); }
+        try { token = await tokenProvider.GetAccessTokenAsync(cancellationToken); }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         { return KmDeletionDeliveryResult.Failure(true, "AUTH_UNAVAILABLE"); }
         if (string.IsNullOrWhiteSpace(token))
@@ -141,7 +175,7 @@ public sealed class KmDeletionClient(
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
-        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, Path))
+        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri!, Path))
         {
             Content = JsonContent.Create(request)
         };

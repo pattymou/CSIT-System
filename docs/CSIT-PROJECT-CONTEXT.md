@@ -115,19 +115,40 @@ PR [#10](https://github.com/pattymou/CSIT-System/pull/10) 合併了 workflow-onl
 
 PR [#9](https://github.com/pattymou/CSIT-System/pull/9) 是較早的負載 workflow bootstrap；目前以 PR #10 與上述 Run 為較新的 workflow 證據。
 
-## 5. 待確認與等待 Anderson 的工作
+## 5. 統一 DEV／Production 整合決議與隔離 KM DEV 狀態（2026-12-01）
 
-下列項目不能直接寫成已完成或未完成；目前均標示為「待確認」：
+### Owner 最終架構決議
 
-- DocumentLibraryFile × KM v1.2 的 DEV DBA Gate、Migration、exact-SHA 核准、部署與 smoke 證據。
-- KM v1.4／v1.4.1 Task B/C/D migration 是否實際進入 DEV，以及 DEV migration history、schema、backup、marker 與 post-deploy 驗證。
-- GitHub Issue [#6](https://github.com/pattymou/CSIT-System/issues/6) 是否已過時；目前 Issue 仍為 open，內容記錄 DocumentLibrary KM DBA Gate／DEV 部署尚未完成。
-- CSIT 目前 DEV Runtime SHA、部署版本與尚未交付的功能。
-- Anderson KM 真正 E2E、M2M authentication、文件解析、metadata、Callback、retry/lease/restart 與 deletion acceptance。
-- 正式 KM ingestion/deletion 派送及各 Global/Vendor/Equipment/deletion flag 的啟用條件與核准紀錄。
-- 任何真實 NAS、Shared Identity、production credential、M2M secret 或正式 DEV 資料證據。
+- CSIT + KM 為同一套產品，採 **DEV**（開發人員專用）與 **Production**（授權員工使用；須 DEV 驗收並經 Owner 明確核准才發布）兩套嚴格隔離環境；兩者不得混用資料、認證、工作佇列、派送目的地及部署設定。
+- 沿用 Anderson 原有 KM 程式與架構，不刪除或覆蓋既有正式知識資料；CSIT 與 KM 維持各自 Repository（不合併 Monorepo）。
+- 未來正式發布僅移轉已驗證程式與必要設定變更（附相容版本、Migration、備份、部署與 Rollback 方案），不複製 DEV 測試資料至正式資料庫。
 
-目前 feature branch 的 source evidence 是 commit `e610ed7d564e0490003c417bef1bd146e1c4edfa`；這不等於 DEV Runtime SHA，後者待從 DEV state 與部署 log 核實。
+### 目前環境基線與隔離 KM DEV 整合邊界
+
+- **CSIT 主機（`ATP-CSITP01`）**：
+  - Internal Workspace DEV：`https://csit-identity-dev.duckdns.org:7443/account/login`（由 `Shared Identity DEV Watchdog` 治理，發行版本 `watchdog-fix-20261117-r2-ff673561`）。
+  - CSIT DEV：`https://csit-dev-da40.duckdns.org:7443/`（使用者入口）與 `https://csit-dev-da40.duckdns.org:7444`（M2M 服務回呼入口），由 `CSIT DEV Ready Watcher` 自動部署。
+  - Production `5010` 維持獨立不受影響。
+- **既有 KM（DA40／TEST）**：`https://km-dev-da40.duckdns.org:3030`（含 DA40／TEST 資料區；Internal Workspace DEV 的「進入 KM」目前導向 `https://km-dev-da40.duckdns.org:3030/oidc/login`）。
+- **新隔離 KM DEV（`spark-7546` / Tailscale `100.65.63.58`）**：`https://km-dev-da40.duckdns.org:28443/control-login.html`（Runtime SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，已完成 Phase 6 自動部署與 Phase 7 隔離四庫 Stub E2E）。
+- **隔離 KM DEV 專用 M2M 契約（不共用 DA40／正式 Secret）**：
+  - CSIT → KM Client：`csit-km-ingestion-dev-iso`，KM Audience：`km.integration.dev-iso`，Scope：`km.ingestion.submit`。
+  - KM → CSIT Client：`km-csit-integration-dev-iso`，CSIT Callback Audience：`csit.integration.dev`（共用 CSIT DEV 資源伺服器 Audience，並於 `KmServicePrincipalHandler` 嚴格檢查 `client_id == sub`、`principal_type=service` 與端點最小 Scope：`csit.document.read`、`csit.ingestion.status.write`、`csit.km.status.write`、`csit.km.deletion-status.write`）。
+- **CSIT 隔離 KM DEV 專用派送與 Fail-Closed 防護**：
+  - `KmIsolatedDev` 設定區段獨立於既有 DA40（`KmIntegration`／`KmIntegrationM2M`／`KmDeletion`），預設 `Enabled=false`、`KmIntegrationAuth:AllowIsolatedClient=false`（Fail-closed）。
+  - 啟用後僅允許明確符合 `SyntheticFilter`（如 `SYNTH-KM-ISO-`、`SYNTH-EQ-` 或明列 ID）之合成測試文件／設備資料派送至隔離 KM DEV，並以程式強制禁止與既有 DA40 共用 `BaseUrl` 或 `ClientSecretFile`。
+- **已知待辦與阻礙（未完成項目明確標示，不得宣稱全部 PASS）**：
+  - **TestReport v2 換版一致性替換**：列為功能待辦，不得擅自刪除正式舊版或誤判成功。
+  - **前端統一入口切換（`3030` → `28443`）— BLOCKED**：`ATP-CSITP01` 無 Tailscale 且公網 `:28443` 無法連線（一般瀏覽器無法在免工具／免捷徑下存取），且 Shared Identity DEV 尚未註冊 `:28443` 互動式 OIDC Client；因此保留既有 `:3030/oidc/login` 入口不動。
+  - **Shared Identity DEV 隔離 M2M 簽發與真實跨系統 E2E — BLOCKED**：現行 `SharedIdentity-DEV`（Watchdog 鎖定 manifest）僅在 `IntegrationServiceClients` 白名單中允許既有的 `csit-km-ingestion-dev`／`km-csit-integration-dev` 簽發 JWS `service` Token；須另行經 Shared Identity Watchdog 發行更新、打通 `ATP-CSITP01` ↔ `spark-7546:28443` 跨主機 HTTPS 連線，並以 `age` 加密完成雙向獨立 Secret 交付後，才可啟用並執行真實跨主機 E2E。
+
+### 既有待確認與等待 Anderson 的歷史追蹤項目
+
+下列歷史項目依證據持續追蹤：
+
+- GitHub Issue [#6](https://github.com/pattymou/CSIT-System/issues/6) 是否已過時（DocumentLibrary／v1.4.x DEV 部署均已陸續推進，待統一整理關閉）。
+- Anderson 隔離 KM DEV 真實跨主機 E2E、M2M authentication、文件解析、metadata、Callback、retry/lease/restart 與 deletion acceptance。
+- 未來正式發布前之相容版本、Migration、備份、正式部署與 Rollback 方案核准紀錄。
 
 ## 6. 技術與 GitHub 證據索引
 

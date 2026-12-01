@@ -23,6 +23,8 @@ public sealed class KmIntegrationAuthOptions
 {
     public const string SectionName = "KmIntegrationAuth";
     public string? ClientId { get; set; }
+    public string? IsolatedClientId { get; set; }
+    public bool AllowIsolatedClient { get; set; }
     public string? Audience { get; set; }
     public string? DeletionStatusScope { get; set; }
 }

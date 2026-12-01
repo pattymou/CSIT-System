@@ -14,6 +14,10 @@ public static class KmIntegrationAuthorization
     public const string AnalysisStatusWritePolicy = "KmAnalysisStatusWrite";
     public const string DeletionStatusWritePolicy = "KmDeletionStatusWrite";
     public const string Audience = "csit.integration.dev";
+    public const string LegacyDevKmClientId = "km-csit-integration-dev";
+    public const string IsolatedDevKmClientId = "km-csit-integration-dev-iso";
+    public const string IsolatedKmAudience = "km.integration.dev-iso";
+    public const string IsolatedCsitToKmClientId = "csit-km-ingestion-dev-iso";
     public const string DocumentReadScope = "csit.document.read";
     public const string StatusWriteScope = "csit.ingestion.status.write";
     public const string AnalysisStatusWriteScope = "csit.km.status.write";
@@ -52,11 +56,21 @@ public sealed class KmServicePrincipalHandler(IOptions<KmIntegrationAuthOptions>
         var principalType = context.User.FindFirst("principal_type")?.Value;
         var scopes = context.User.FindAll("scope")
             .SelectMany(x => x.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        var isLegacyClient =
+            string.Equals(options.ClientId, KmIntegrationAuthorization.LegacyDevKmClientId,
+                StringComparison.Ordinal) &&
+            string.Equals(client, options.ClientId, StringComparison.Ordinal) &&
+            string.Equals(subject, options.ClientId, StringComparison.Ordinal);
+        var isIsolatedClient =
+            options.AllowIsolatedClient &&
+            string.Equals(options.IsolatedClientId, KmIntegrationAuthorization.IsolatedDevKmClientId,
+                StringComparison.Ordinal) &&
+            !string.Equals(options.IsolatedClientId, options.ClientId, StringComparison.Ordinal) &&
+            string.Equals(client, options.IsolatedClientId, StringComparison.Ordinal) &&
+            string.Equals(subject, options.IsolatedClientId, StringComparison.Ordinal);
         if (identity?.IsAuthenticated == true &&
             string.Equals(options.Audience, KmIntegrationAuthorization.Audience, StringComparison.Ordinal) &&
-            string.Equals(options.ClientId, "km-csit-integration-dev", StringComparison.Ordinal) &&
-            string.Equals(client, options.ClientId, StringComparison.Ordinal) &&
-            string.Equals(subject, options.ClientId, StringComparison.Ordinal) &&
+            (isLegacyClient || isIsolatedClient) &&
             string.Equals(principalType, "service", StringComparison.Ordinal) &&
             audience.Contains(options.Audience, StringComparer.Ordinal) &&
             scopes.Contains(requirement.RequiredScope, StringComparer.Ordinal))
