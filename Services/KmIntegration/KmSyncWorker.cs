@@ -651,6 +651,8 @@ public sealed class KmSyncWorker(
         var l3 = file.Folder;
         var l2 = l3.Parent!;
         var l1 = l2.Parent!;
+        var accessPolicy = await KmDocumentAccessPolicyService.ResolveForDbAsync(
+            db, row.DocumentId, row.Version, KmAnalysisSourceTypes.DocumentLibraryFile, cancellationToken);
         return CreateV2Request(row,
             new KmV2DocumentJobSource(KmAnalysisSourceTypes.DocumentLibraryFile, file.Id,
                 "document-library", null, null, null, null),
@@ -663,7 +665,8 @@ public sealed class KmSyncWorker(
                 new KmV2ClassificationLevel(l2.Id, l2.Name),
                 new KmV2ClassificationLevel(l3.Id, l3.Name)),
             new KmV2Supersedes(prior.DocumentId, prior.Version,
-                prior.Sha256.ToLowerInvariant()));
+                prior.Sha256.ToLowerInvariant()),
+            accessPolicy);
     }
 
     private async Task<KmV2DocumentJobRequest?> BuildTestReportV2RequestAsync(
@@ -707,6 +710,8 @@ public sealed class KmSyncWorker(
         if (approval is null || !TryResolveManagedFile(file.FilePath, file.FileName, out var fullPath) ||
             !await FileMatchesAsync(fullPath, file.FileSize, file.Sha256!, cancellationToken))
             return null;
+        var accessPolicy = await KmDocumentAccessPolicyService.ResolveForDbAsync(
+            db, file.DocumentId, file.VersionNo, KmAnalysisSourceTypes.TestReport, cancellationToken);
         return CreateV2Request(row,
             new KmV2DocumentJobSource(KmAnalysisSourceTypes.TestReport, file.Id,
                 file.Record.Module.Code, null, file.RecordId, null, null),
@@ -717,7 +722,8 @@ public sealed class KmSyncWorker(
             file.UpdatedAt, approval,
             new KmV2DocumentClassification(null, null, null),
             new KmV2Supersedes(prior.DocumentId, prior.VersionNo,
-                prior.Sha256!.ToLowerInvariant()));
+                prior.Sha256!.ToLowerInvariant()),
+            accessPolicy);
     }
 
     private async Task<KmV2DocumentJobRequest?> BuildVerificationAttachmentRequestAsync(
@@ -752,6 +758,8 @@ public sealed class KmSyncWorker(
             return null;
 
         var downloadPath = $"api/integrations/km/v1/documents/{file.Id:D}/versions/1/content";
+        var accessPolicy = await KmDocumentAccessPolicyService.ResolveForDbAsync(
+            db, file.Id, 1, KmAnalysisSourceTypes.VerificationApplicationAttachment, cancellationToken);
         return CreateV2Request(row,
             new KmV2DocumentJobSource(
                 KmAnalysisSourceTypes.VerificationApplicationAttachment,
@@ -770,7 +778,8 @@ public sealed class KmSyncWorker(
             new KmV2DocumentApproval(
                 KmV2ApprovalModes.Approved,
                 application.Id,
-                Utc(application.AcceptedAt.Value)));
+                Utc(application.AcceptedAt.Value)),
+            accessPolicy: accessPolicy);
     }
 
     private static async Task<KmV2DocumentJobRequest?> BuildVendorRequestAsync(
@@ -804,6 +813,8 @@ public sealed class KmSyncWorker(
         if (!await FileMatchesAsync(fullPath, file.FileSize, file.Sha256!, cancellationToken))
             return null;
         var downloadPath = $"api/integrations/km/v1/vendor-files/{file.Id:D}/content";
+        var accessPolicy = await KmDocumentAccessPolicyService.ResolveForDbAsync(
+            db, file.Id, 1, KmAnalysisSourceTypes.VendorFile, cancellationToken);
         return CreateV2Request(row,
             new KmV2DocumentJobSource(
                 KmAnalysisSourceTypes.VendorFile,
@@ -819,7 +830,8 @@ public sealed class KmSyncWorker(
             file.Sha256!,
             new Uri(serviceBase!, downloadPath).AbsoluteUri,
             file.ArchiveUpdatedAt,
-            approval);
+            approval,
+            accessPolicy: accessPolicy);
     }
 
     private static async Task<KmV2DocumentJobRequest?> BuildEquipmentRequestAsync(
@@ -854,6 +866,8 @@ public sealed class KmSyncWorker(
         if (approval is null || !TryResolveManagedFile(file.FilePath, file.FileName, out var fullPath) ||
             !await FileMatchesAsync(fullPath, file.FileSize, file.Sha256!, cancellationToken)) return null;
         var downloadPath = $"api/integrations/km/v1/equipment-documents/{file.Id:D}/content";
+        var accessPolicy = await KmDocumentAccessPolicyService.ResolveForDbAsync(
+            db, file.Id, 1, KmAnalysisSourceTypes.EquipmentAttachment, cancellationToken);
         return CreateV2Request(row,
             new KmV2DocumentJobSource(
                 KmAnalysisSourceTypes.EquipmentAttachment,
@@ -869,7 +883,8 @@ public sealed class KmSyncWorker(
             file.Sha256!,
             new Uri(serviceBase!, downloadPath).AbsoluteUri,
             file.ArchiveUpdatedAt ?? file.CreatedAt,
-            approval);
+            approval,
+            accessPolicy: accessPolicy);
     }
 
     private static KmV2DocumentJobRequest CreateV2Request(
@@ -883,7 +898,8 @@ public sealed class KmSyncWorker(
         DateTime archivedAt,
         KmV2DocumentApproval approval,
         KmV2DocumentClassification? classification = null,
-        KmV2Supersedes? supersedes = null)
+        KmV2Supersedes? supersedes = null,
+        KmDocumentAccessPolicy? accessPolicy = null)
     {
         return new KmV2DocumentJobRequest(
             "2.0",
@@ -904,7 +920,8 @@ public sealed class KmSyncWorker(
                 approval),
             classification ?? new KmV2DocumentClassification(null, null, null),
             supersedes,
-            Utc(row.CreatedAt));
+            Utc(row.CreatedAt),
+            accessPolicy);
     }
 
     private static async Task<KmV2DocumentApproval?> FindApprovalEvidenceAsync(

@@ -15,7 +15,9 @@ public sealed record KmMetadataChangeRequest(
     string SchemaVersion, Guid ChangeId, string SourceSystem, string SourceType,
     Guid SourceEntityId, Guid DocumentId, int Version, int SourceRevision,
     DateTimeOffset OccurredAt, KmV2DocumentClassification Classification,
-    KmMetadataAttributes Attributes, IReadOnlyList<string> ChangedFields);
+    KmMetadataAttributes Attributes, IReadOnlyList<string> ChangedFields,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    KmDocumentAccessPolicy? AccessPolicy = null);
 
 public sealed record KmMetadataChangeAccepted(Guid ChangeId, string KmChangeJobId, string Status);
 

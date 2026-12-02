@@ -64,7 +64,7 @@ public sealed class KmMetadataChangeQueueService(
             ? await SourceSnapshotAsync(db, result, cancellationToken)
             : new Snapshot(
                 Deserialize<KmV2DocumentClassification>(previous.ClassificationJson),
-                Deserialize<KmMetadataAttributes>(previous.AttributesJson));
+                UnpackAttributes(previous.AttributesJson).Attributes);
         var changed = ChangedFields(baseline, new Snapshot(classification, attributes));
         if (changed.Count == 0)
             throw new InvalidOperationException("The requested snapshot contains no metadata change.");
@@ -89,13 +89,122 @@ public sealed class KmMetadataChangeQueueService(
             change.Version, change.SourceRevision, changed, change.Status);
     }
 
-    internal static KmMetadataChangeRequest ToRequest(KmMetadataChange row) => new(
-        "2.0", row.ChangeId, row.SourceSystem, row.SourceType, row.SourceEntityId,
-        row.DocumentId, row.Version, row.SourceRevision, new DateTimeOffset(
-            DateTime.SpecifyKind(row.OccurredAt, DateTimeKind.Utc)),
-        Deserialize<KmV2DocumentClassification>(row.ClassificationJson),
-        Deserialize<KmMetadataAttributes>(row.AttributesJson),
-        Deserialize<List<string>>(row.ChangedFieldsJson));
+    internal static KmMetadataChangeRequest ToRequest(KmMetadataChange row)
+    {
+        var (attributes, accessPolicy) = UnpackAttributes(row.AttributesJson);
+        return new(
+            "2.0", row.ChangeId, row.SourceSystem, row.SourceType, row.SourceEntityId,
+            row.DocumentId, row.Version, row.SourceRevision, new DateTimeOffset(
+                DateTime.SpecifyKind(row.OccurredAt, DateTimeKind.Utc)),
+            Deserialize<KmV2DocumentClassification>(row.ClassificationJson),
+            attributes,
+            Deserialize<List<string>>(row.ChangedFieldsJson),
+            accessPolicy);
+    }
+
+    internal static async Task<KmMetadataChangeQueued?> TryQueueAccessPolicyChangeAsync(
+        AppDbContext db,
+        KmDocumentAccessPolicy policy,
+        bool isRevocation,
+        string actorAccount,
+        DateTime now,
+        CancellationToken cancellationToken = default)
+    {
+        if (policy.SourceType is not (KmAnalysisSourceTypes.TestReport or
+                KmAnalysisSourceTypes.DocumentLibraryFile))
+            return null;
+
+        var result = await db.KmDocumentAnalysisResults.AsNoTracking()
+            .Where(x => x.SourceType == policy.SourceType &&
+                x.SourceEntityId == policy.SourceEntityId &&
+                x.DocumentId == policy.DocumentId &&
+                x.Version == policy.Version &&
+                x.Status == "Completed" &&
+                x.SupersededAt == null)
+            .OrderByDescending(x => x.SourceRevision)
+            .ThenByDescending(x => x.ReceivedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (result is null) return null;
+
+        var review = await db.KmAnalysisReviewRevisions.AsNoTracking()
+            .Where(x => x.AnalysisResultId == result.Id)
+            .OrderByDescending(x => x.Revision)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (review is null) return null;
+
+        var previous = await db.KmMetadataChanges.AsNoTracking()
+            .Where(x => x.SourceType == result.SourceType &&
+                x.SourceEntityId == result.SourceEntityId &&
+                x.DocumentId == result.DocumentId &&
+                x.Version == result.Version)
+            .OrderByDescending(x => x.SourceRevision)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (previous is not null &&
+            (previous.Status is not (KmMetadataChangeStatuses.Completed or KmMetadataChangeStatuses.Failed) ||
+             previous is { Status: KmMetadataChangeStatuses.Failed, LastErrorRetryable: true }))
+            return null;
+
+        var baseline = previous is null
+            ? await SourceSnapshotAsync(db, result, cancellationToken)
+            : new Snapshot(
+                Deserialize<KmV2DocumentClassification>(previous.ClassificationJson),
+                UnpackAttributes(previous.AttributesJson).Attributes);
+
+        var sourceRevision = Math.Max(result.SourceRevision,
+            previous?.SourceRevision ?? result.SourceRevision) + 1;
+        var changed = isRevocation
+            ? new List<string> { "accessPolicy", "accessPolicy.revoked" }
+            : new List<string> { "accessPolicy" };
+        var changeId = Guid.NewGuid();
+        var occurredAt = PostgreSqlTimestamp(now);
+        var payload = new KmMetadataChangeRequest(
+            "2.0", changeId, "CSIT", result.SourceType,
+            result.SourceEntityId, result.DocumentId, result.Version, sourceRevision,
+            new DateTimeOffset(occurredAt), baseline.Classification, baseline.Attributes,
+            changed, policy);
+        var payloadHash = Sha(payload);
+        var storedAttributesJson = PackAttributes(baseline.Attributes, policy);
+        var change = KmMetadataChange.Create(
+            changeId, result.Id, review.Id, result.SourceType,
+            result.SourceEntityId, result.DocumentId, result.Version, sourceRevision,
+            JsonSerializer.Serialize(baseline.Classification, JsonOptions),
+            storedAttributesJson,
+            JsonSerializer.Serialize(changed, JsonOptions),
+            payloadHash, actorAccount, occurredAt);
+        db.KmMetadataChanges.Add(change);
+        return new(change.ChangeId, change.SourceType, change.SourceEntityId, change.DocumentId,
+            change.Version, change.SourceRevision, changed, change.Status);
+    }
+
+    internal static string PackAttributes(KmMetadataAttributes attributes, KmDocumentAccessPolicy? accessPolicy)
+    {
+        if (accessPolicy is null) return JsonSerializer.Serialize(attributes, JsonOptions);
+        var envelope = new StoredMetadataAttributes(
+            attributes.Tags, attributes.Keywords, attributes.DisplayName,
+            attributes.ModelNumbers, attributes.VendorReference, accessPolicy);
+        return JsonSerializer.Serialize(envelope, JsonOptions);
+    }
+
+    internal static (KmMetadataAttributes Attributes, KmDocumentAccessPolicy? AccessPolicy) UnpackAttributes(string json)
+    {
+        var envelope = JsonSerializer.Deserialize<StoredMetadataAttributes>(json, JsonOptions)
+            ?? throw new InvalidOperationException("Stored metadata attributes snapshot is invalid.");
+        var attributes = new KmMetadataAttributes(
+            envelope.Tags ?? [],
+            envelope.Keywords ?? [],
+            envelope.DisplayName,
+            envelope.ModelNumbers ?? [],
+            envelope.VendorReference);
+        return (attributes, envelope.AccessPolicy);
+    }
+
+    private sealed record StoredMetadataAttributes(
+        IReadOnlyList<string>? Tags,
+        IReadOnlyList<string>? Keywords,
+        string? DisplayName,
+        IReadOnlyList<string>? ModelNumbers,
+        string? VendorReference,
+        KmDocumentAccessPolicy? AccessPolicy = null);
 
     internal static string Sha<T>(T payload) => Convert.ToHexString(
         SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions))).ToLowerInvariant();

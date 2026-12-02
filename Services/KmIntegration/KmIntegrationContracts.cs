@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace SIT.DepartmentSystem.Web.Services.KmIntegration;
 
 public sealed record KmReference(Guid Id, string? Number, string? Name);
@@ -75,7 +77,9 @@ public sealed record KmV2DocumentJobRequest(
     KmV2Document Document,
     KmV2DocumentClassification Classification,
     KmV2Supersedes? Supersedes,
-    DateTime OccurredAt);
+    DateTime OccurredAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    KmDocumentAccessPolicy? AccessPolicy = null);
 
 public sealed record KmV2DocumentJobAcceptedResponse(
     Guid EventId,

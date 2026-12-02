@@ -21,6 +21,8 @@ public static class ApprovalAuditActions
     public const string CaseDeletionCompleted = "CaseDeletionCompleted";
     public const string EquipmentFileDeletionManualRecovery =
         "EquipmentFileDeletionManualRecovery";
+    public const string DocumentAccessPolicyUpdated = "DocumentAccessPolicyUpdated";
+    public const string DocumentAccessPolicyRevoked = "DocumentAccessPolicyRevoked";
 }
 
 public sealed class ApprovalAuditEvent
