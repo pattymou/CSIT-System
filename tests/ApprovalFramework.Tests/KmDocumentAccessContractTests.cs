@@ -544,6 +544,181 @@ public sealed class KmDocumentAccessContractTests
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, unavailable.StatusCode);
     }
 
+    [Fact]
+    public async Task TestReport_DeliberateCrossDepartmentAndAccountGrants_StillDeniedAndCannotBeConfiguredOrTransferred()
+    {
+        var factory = new Factory();
+        var report = await SeedTestReportAsync(factory,
+            applicantDepartment: "RD-A",
+            fileName: "SYNTH-KM-ISO-rda-strict-report.pdf",
+            approvalBypassed: true);
+        var service = new KmDocumentAccessPolicyService(factory);
+        var basePolicy = (await service.ResolveAsync(report.DocumentId, 1, KmAnalysisSourceTypes.TestReport))!.Policy;
+
+        // 1. Evaluator MUST ignore deliberate cross-department and account grants on TestReport
+        var forgedPolicyWithGrants = basePolicy with
+        {
+            ApprovedGrants = new KmDocumentApprovedGrants(
+                SharedTechnicalApproved: false,
+                Departments: ["RD-B", "DA40"],
+                Accounts: ["synth_rdb_eng", "synth_csit_admin", "synth_csit_staff"])
+        };
+
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(RdAUser, forgedPolicyWithGrants).Allowed);
+
+        foreach (var unauthorized in new[] { RdBUser, CsitStaffUser, CsitAdminLeaderUser })
+        {
+            var decision = KmDocumentAccessEvaluator.Evaluate(unauthorized, forgedPolicyWithGrants);
+            Assert.False(decision.Allowed);
+            Assert.Equal(KmDocumentAccessDecisionReasons.DenyCrossDepartmentIsolation, decision.ReasonCode);
+        }
+
+        // 2. Service validation MUST reject cross-department grants, account grants, scope escalation, and dept transfer
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePolicyAsync(
+            AdminActor(), report.DocumentId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.TestReport, KmDocumentAccessScopes.DepartmentExclusive,
+                OwningDepartment: "RD-A", SharedTechnicalApproved: false,
+                AllowedDepartments: ["RD-B"], AllowedAccounts: null, Reason: "Attempt cross-dept grant")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePolicyAsync(
+            AdminActor(), report.DocumentId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.TestReport, KmDocumentAccessScopes.DepartmentExclusive,
+                OwningDepartment: "RD-A", SharedTechnicalApproved: false,
+                AllowedDepartments: null, AllowedAccounts: ["synth_rdb_eng"], Reason: "Attempt account grant")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePolicyAsync(
+            AdminActor(), report.DocumentId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.TestReport, KmDocumentAccessScopes.DepartmentExclusive,
+                OwningDepartment: "RD-B", SharedTechnicalApproved: false,
+                AllowedDepartments: null, AllowedAccounts: null, Reason: "Attempt dept transfer")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePolicyAsync(
+            AdminActor(), report.DocumentId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.TestReport, KmDocumentAccessScopes.CsitInternal,
+                OwningDepartment: "CSIT", SharedTechnicalApproved: false,
+                AllowedDepartments: null, AllowedAccounts: null, Reason: "Attempt CsitInternal override")));
+
+        // Missing business owningDepartment cannot be assigned via ACL override either
+        var missingDeptReport = await SeedTestReportAsync(factory,
+            applicantDepartment: null,
+            fileName: "SYNTH-KM-ISO-no-dept-report.pdf",
+            approvalBypassed: false);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePolicyAsync(
+            AdminActor(), missingDeptReport.DocumentId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.TestReport, KmDocumentAccessScopes.DepartmentExclusive,
+                OwningDepartment: "RD-B", SharedTechnicalApproved: false,
+                AllowedDepartments: null, AllowedAccounts: null, Reason: "Attempt assign missing dept")));
+
+        // 3. Defense in depth: even a tampered/legacy stored audit row cannot transfer owningDepartment or inject grants
+        await using (var db = factory.CreateDbContext())
+        {
+            db.ApprovalAuditEvents.Add(ApprovalAuditEvent.Create(
+                report.DocumentId,
+                KmAnalysisSourceTypes.TestReport,
+                KmDocumentAccessPolicySchema.AuditModuleCode,
+                ApprovalAuditActions.DocumentAccessPolicyUpdated,
+                "legacy_actor",
+                DateTime.UtcNow,
+                null, null, "tampered", attempt: 2,
+                details: """{"accessScope":"DepartmentExclusive","owningDepartment":"RD-B","sharedTechnicalApproved":false,"allowedDepartments":["RD-B"],"allowedAccounts":["synth_rdb_eng"],"isRevoked":false,"revokedAt":null}"""));
+            await db.SaveChangesAsync();
+        }
+
+        var resolvedAfterTamper = (await service.ResolveAsync(report.DocumentId, 1, KmAnalysisSourceTypes.TestReport))!.Policy;
+        Assert.Equal("RD-A", resolvedAfterTamper.OwningDepartment);
+        Assert.Empty(resolvedAfterTamper.ApprovedGrants.Departments);
+        Assert.Empty(resolvedAfterTamper.ApprovedGrants.Accounts);
+        Assert.False(KmDocumentAccessEvaluator.Evaluate(RdBUser, resolvedAfterTamper).Allowed);
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(RdAUser, resolvedAfterTamper).Allowed);
+    }
+
+    [Fact]
+    public async Task CsitInternal_DeliberateExternalGrants_StillDeniedAndCannotBeConfigured()
+    {
+        var factory = new Factory();
+        var eqFileId = await SeedEquipmentAttachmentAsync(factory,
+            apparatusId: "SYNTH-EQ-DEV-ISO-001",
+            fileName: "SYNTH-KM-ISO-internal-strict.pdf");
+        var libDoc = await SeedDocumentLibraryFileAsync(factory,
+            l1Name: "技術文件", l2Name: "LTE", l3Name: "Core",
+            fileName: "SYNTH-KM-ISO-internal-doc.pdf", approvalBypassed: false, verifiedAnalysis: false);
+
+        var service = new KmDocumentAccessPolicyService(factory);
+        var eqPolicy = (await service.ResolveAsync(eqFileId, 1, KmAnalysisSourceTypes.EquipmentAttachment))!.Policy;
+
+        // 1. Evaluator MUST deny external departments/accounts even if grants are deliberately injected on CsitInternal
+        var forgedCsitInternal = eqPolicy with
+        {
+            ApprovedGrants = new KmDocumentApprovedGrants(
+                SharedTechnicalApproved: false,
+                Departments: ["RD-A", "RD-B"],
+                Accounts: ["synth_rda_eng", "synth_rdb_eng"])
+        };
+
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(CsitStaffUser, forgedCsitInternal).Allowed);
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(CsitAdminLeaderUser, forgedCsitInternal).Allowed);
+
+        foreach (var external in new[] { RdAUser, RdBUser })
+        {
+            var decision = KmDocumentAccessEvaluator.Evaluate(external, forgedCsitInternal);
+            Assert.False(decision.Allowed);
+            Assert.Equal(KmDocumentAccessDecisionReasons.DenyExternalCsitInternal, decision.ReasonCode);
+        }
+
+        // 2. Service validation MUST reject CsitInternal with any extra department or account grants
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePolicyAsync(
+            AdminActor(), eqFileId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.EquipmentAttachment, KmDocumentAccessScopes.CsitInternal,
+                OwningDepartment: "CSIT", SharedTechnicalApproved: false,
+                AllowedDepartments: ["RD-A"], AllowedAccounts: null, Reason: "Attempt external dept grant on CsitInternal")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePolicyAsync(
+            AdminActor(), libDoc.DocumentId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.DocumentLibraryFile, KmDocumentAccessScopes.CsitInternal,
+                OwningDepartment: "CSIT", SharedTechnicalApproved: false,
+                AllowedDepartments: null, AllowedAccounts: ["synth_rda_eng"], Reason: "Attempt external account grant on CsitInternal")));
+
+        // 3. Defense in depth: tampered/legacy stored audit row with grants on CsitInternal is stripped on read
+        await using (var db = factory.CreateDbContext())
+        {
+            db.ApprovalAuditEvents.Add(ApprovalAuditEvent.Create(
+                libDoc.DocumentId,
+                KmAnalysisSourceTypes.DocumentLibraryFile,
+                KmDocumentAccessPolicySchema.AuditModuleCode,
+                ApprovalAuditActions.DocumentAccessPolicyUpdated,
+                "legacy_actor",
+                DateTime.UtcNow,
+                null, null, "tampered", attempt: 2,
+                details: """{"accessScope":"CsitInternal","owningDepartment":"CSIT","sharedTechnicalApproved":false,"allowedDepartments":["RD-A"],"allowedAccounts":["synth_rda_eng"],"isRevoked":false,"revokedAt":null}"""));
+            await db.SaveChangesAsync();
+        }
+
+        var resolvedInternal = (await service.ResolveAsync(libDoc.DocumentId, 1, KmAnalysisSourceTypes.DocumentLibraryFile))!.Policy;
+        Assert.Equal(KmDocumentAccessScopes.CsitInternal, resolvedInternal.AccessScope);
+        Assert.Empty(resolvedInternal.ApprovedGrants.Departments);
+        Assert.Empty(resolvedInternal.ApprovedGrants.Accounts);
+        Assert.False(KmDocumentAccessEvaluator.Evaluate(RdAUser, resolvedInternal).Allowed);
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(CsitStaffUser, resolvedInternal).Allowed);
+
+        // 4. Proper sharing path: explicitly reclassify approved technical doc as SharedTechnical
+        var shared = await service.UpdatePolicyAsync(
+            AdminActor(), libDoc.DocumentId,
+            new KmDocumentAccessPolicyUpdateRequest(
+                KmAnalysisSourceTypes.DocumentLibraryFile, KmDocumentAccessScopes.SharedTechnical,
+                OwningDepartment: "CSIT", SharedTechnicalApproved: true,
+                AllowedDepartments: null, AllowedAccounts: null, Reason: "Explicitly approved for SharedTechnical"));
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(RdAUser, shared.Policy).Allowed);
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(RdBUser, shared.Policy).Allowed);
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(CsitStaffUser, shared.Policy).Allowed);
+    }
+
     private static DefaultHttpContext Port7444Context(string method, string path)
     {
         var context = new DefaultHttpContext();

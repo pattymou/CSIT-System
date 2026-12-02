@@ -83,6 +83,24 @@ public sealed class KmDocumentAccessPolicyService(
         var canonicalDocumentId = current.Policy.DocumentId;
         var sourceType = current.Policy.SourceType;
 
+        if (sourceType == KmAnalysisSourceTypes.TestReport)
+        {
+            if (scope != KmDocumentAccessScopes.DepartmentExclusive)
+                throw new InvalidOperationException(
+                    "Test reports must remain DepartmentExclusive and cannot be granted SharedTechnical or CsitInternal scope.");
+            if (allowedDepartments.Count > 0 || allowedAccounts.Count > 0)
+                throw new InvalidOperationException(
+                    "Test reports cannot be granted cross-department or account-level bypass grants.");
+            if (string.IsNullOrWhiteSpace(current.Policy.OwningDepartment))
+                throw new InvalidOperationException(
+                    "TestReport owningDepartment must originate from the source business record and cannot be assigned via ACL override.");
+            if (!string.IsNullOrWhiteSpace(owningDepartment) &&
+                !string.Equals(owningDepartment, current.Policy.OwningDepartment, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "TestReport owningDepartment must originate from the source business record and cannot be transferred via ACL override.");
+            owningDepartment = current.Policy.OwningDepartment;
+        }
+
         if (scope == KmDocumentAccessScopes.SharedTechnical)
         {
             if (sourceType is KmAnalysisSourceTypes.TestReport or
@@ -108,6 +126,9 @@ public sealed class KmDocumentAccessPolicyService(
         }
         else if (scope == KmDocumentAccessScopes.CsitInternal)
         {
+            if (allowedDepartments.Count > 0 || allowedAccounts.Count > 0)
+                throw new InvalidOperationException(
+                    "CsitInternal documents cannot carry additional department or account grants; classify explicitly as SharedTechnical if sharing is approved.");
             owningDepartment ??= KmDocumentAccessPolicySchema.CsitInternalDepartment;
         }
 
@@ -306,13 +327,10 @@ public sealed class KmDocumentAccessPolicyService(
 
         var explicitOverride = await GetLatestExplicitPolicyAsync(
             db, canonicalDocId, KmAnalysisSourceTypes.TestReport, cancellationToken);
-        var owningDepartment = explicitOverride?.Policy.OwningDepartment ?? derivedDepartment;
-        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked
-            ? new KmDocumentApprovedGrants(
-                SharedTechnicalApproved: false, // Test reports can never be SharedTechnical
-                explicitOverride.Policy.AllowedDepartments ?? [],
-                explicitOverride.Policy.AllowedAccounts ?? [])
-            : new KmDocumentApprovedGrants(false, [], []);
+        // TestReport owningDepartment MUST always originate from source business records
+        // and cannot be transferred or bypassed via ACL overrides or grants.
+        var owningDepartment = derivedDepartment;
+        var grants = new KmDocumentApprovedGrants(false, [], []);
         var permissionVersion = explicitOverride?.PermissionVersion ?? 1;
         var explicitlyRevoked = explicitOverride?.Policy.IsRevoked == true;
 
@@ -478,7 +496,8 @@ public sealed class KmDocumentAccessPolicyService(
             db, canonicalDocId, KmAnalysisSourceTypes.DocumentLibraryFile, cancellationToken);
         var accessScope = explicitOverride?.Policy.AccessScope ?? KmDocumentAccessScopes.Unclassified;
         var owningDepartment = explicitOverride?.Policy.OwningDepartment;
-        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked
+        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked &&
+            accessScope != KmDocumentAccessScopes.CsitInternal
             ? new KmDocumentApprovedGrants(
                 explicitOverride.Policy.SharedTechnicalApproved &&
                     accessScope == KmDocumentAccessScopes.SharedTechnical,
@@ -555,7 +574,8 @@ public sealed class KmDocumentAccessPolicyService(
         var owningDepartment = explicitOverride?.Policy.OwningDepartment
             ?? NormalizeDepartment(file.Apparatus.DepartmentOption?.Value)
             ?? KmDocumentAccessPolicySchema.CsitInternalDepartment;
-        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked
+        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked &&
+            accessScope != KmDocumentAccessScopes.CsitInternal
             ? new KmDocumentApprovedGrants(
                 explicitOverride.Policy.SharedTechnicalApproved &&
                     accessScope == KmDocumentAccessScopes.SharedTechnical,
@@ -627,7 +647,8 @@ public sealed class KmDocumentAccessPolicyService(
         var accessScope = explicitOverride?.Policy.AccessScope ?? KmDocumentAccessScopes.CsitInternal;
         var owningDepartment = explicitOverride?.Policy.OwningDepartment
             ?? KmDocumentAccessPolicySchema.CsitInternalDepartment;
-        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked
+        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked &&
+            accessScope != KmDocumentAccessScopes.CsitInternal
             ? new KmDocumentApprovedGrants(
                 explicitOverride.Policy.SharedTechnicalApproved &&
                     accessScope == KmDocumentAccessScopes.SharedTechnical,

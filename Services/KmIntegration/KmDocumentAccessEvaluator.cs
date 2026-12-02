@@ -105,20 +105,15 @@ public static class KmDocumentAccessEvaluator
 
         if (string.Equals(policy.AccessScope, KmDocumentAccessScopes.CsitInternal, StringComparison.Ordinal))
         {
+            // CsitInternal documents strictly prohibit external department access; additional grants cannot bypass.
             if (isCsitInternal)
             {
                 return new(true, KmDocumentAccessDecisionReasons.AllowCsitInternal,
                     "Authorized for CSIT internal document.");
             }
 
-            if (HasExplicitGrant(policy.ApprovedGrants, normalizedDepartment, normalizedAccount))
-            {
-                return new(true, KmDocumentAccessDecisionReasons.AllowExplicitGrant,
-                    "Authorized via explicit approved grant.");
-            }
-
             return new(false, KmDocumentAccessDecisionReasons.DenyExternalCsitInternal,
-                "External department personnel cannot access CSIT internal documents.");
+                "External department personnel cannot access CSIT internal documents; grants cannot bypass CsitInternal isolation.");
         }
 
         if (string.Equals(policy.AccessScope, KmDocumentAccessScopes.DepartmentExclusive, StringComparison.Ordinal))
@@ -136,6 +131,14 @@ public static class KmDocumentAccessEvaluator
             {
                 return new(true, KmDocumentAccessDecisionReasons.AllowOwningDepartment,
                     "Authorized as a member of the owning department.");
+            }
+
+            // TestReport and its derived analyses are strictly restricted to the owning department;
+            // approvedGrants.departments, approvedGrants.accounts, Admin, and TeamLeader cannot bypass.
+            if (string.Equals(policy.SourceType, KmAnalysisSourceTypes.TestReport, StringComparison.Ordinal))
+            {
+                return new(false, KmDocumentAccessDecisionReasons.DenyCrossDepartmentIsolation,
+                    "TestReport access is strictly restricted to its owning department; explicit grants, Admin, and TeamLeader cannot bypass.");
             }
 
             if (HasExplicitGrant(policy.ApprovedGrants, normalizedDepartment, normalizedAccount))
