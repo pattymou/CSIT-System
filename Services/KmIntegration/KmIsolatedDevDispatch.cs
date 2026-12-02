@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +8,59 @@ using SIT.DepartmentSystem.Web.Data;
 
 namespace SIT.DepartmentSystem.Web.Services.KmIntegration;
 
+public static class KmIsolatedDevHttpClient
+{
+    public const string ClientName = "KmIsolatedDev";
+
+    public static SocketsHttpHandler CreateHandler(KmIsolatedDevOptions? options)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+
+        if (options is not null &&
+            Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var baseUri) &&
+            baseUri.Scheme == Uri.UriSchemeHttps &&
+            !string.IsNullOrWhiteSpace(options.ConnectHostOverride) &&
+            IPAddress.TryParse(options.ConnectHostOverride.Trim(), out var overrideIp))
+        {
+            var expectedHost = baseUri.Host;
+            var expectedPort = baseUri.Port;
+            handler.ConnectCallback = async (context, cancellationToken) =>
+            {
+                var socket = new Socket(overrideIp.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true
+                };
+                try
+                {
+                    if (string.Equals(context.DnsEndPoint.Host, expectedHost, StringComparison.OrdinalIgnoreCase) &&
+                        context.DnsEndPoint.Port == expectedPort)
+                    {
+                        await socket.ConnectAsync(new IPEndPoint(overrideIp, expectedPort), cancellationToken);
+                    }
+                    else
+                    {
+                        socket.Dispose();
+                        socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                        await socket.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken);
+                    }
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            };
+        }
+
+        return handler;
+    }
+}
+
 public sealed class KmIsolatedDevOptions
 {
     public const string SectionName = "KmIsolatedDev";
@@ -13,6 +68,7 @@ public sealed class KmIsolatedDevOptions
     public bool Enabled { get; set; }
     public bool BlockNonSyntheticDispatch { get; set; }
     public string? BaseUrl { get; set; }
+    public string? ConnectHostOverride { get; set; }
     public string? Authority { get; set; }
     public string? ClientId { get; set; }
     public string? TokenEndpoint { get; set; }
@@ -176,22 +232,23 @@ public sealed record KmIsolatedDevRouteDecision(
     Uri? BaseUri,
     IKmIntegrationAccessTokenProvider? IngestionTokenProvider,
     IKmDeletionAccessTokenProvider? DeletionTokenProvider,
+    HttpClient? HttpClient,
     string? ErrorCode,
     string? ErrorMessage)
 {
     public static KmIsolatedDevRouteDecision Primary() =>
-        new(KmIsolatedDevTargetKind.Primary, null, null, null, null, null);
+        new(KmIsolatedDevTargetKind.Primary, null, null, null, null, null, null);
 
     public static KmIsolatedDevRouteDecision IsolatedIngestion(
-        Uri baseUri, IKmIntegrationAccessTokenProvider tokens) =>
-        new(KmIsolatedDevTargetKind.IsolatedDev, baseUri, tokens, null, null, null);
+        Uri baseUri, IKmIntegrationAccessTokenProvider tokens, HttpClient? httpClient = null) =>
+        new(KmIsolatedDevTargetKind.IsolatedDev, baseUri, tokens, null, httpClient, null, null);
 
     public static KmIsolatedDevRouteDecision IsolatedDeletion(
-        Uri baseUri, IKmDeletionAccessTokenProvider tokens) =>
-        new(KmIsolatedDevTargetKind.IsolatedDev, baseUri, null, tokens, null, null);
+        Uri baseUri, IKmDeletionAccessTokenProvider tokens, HttpClient? httpClient = null) =>
+        new(KmIsolatedDevTargetKind.IsolatedDev, baseUri, null, tokens, httpClient, null, null);
 
     public static KmIsolatedDevRouteDecision Blocked(string errorCode, string errorMessage) =>
-        new(KmIsolatedDevTargetKind.Blocked, null, null, null, errorCode, errorMessage);
+        new(KmIsolatedDevTargetKind.Blocked, null, null, null, null, errorCode, errorMessage);
 }
 
 public sealed class KmIsolatedDevDispatchRouter(
@@ -199,7 +256,8 @@ public sealed class KmIsolatedDevDispatchRouter(
     IOptions<KmIntegrationOptions> primaryIntegration,
     IOptions<KmIntegrationM2MOptions> primaryM2M,
     IKmIsolatedDevAccessTokenProvider ingestionTokens,
-    IKmIsolatedDevDeletionAccessTokenProvider deletionTokens)
+    IKmIsolatedDevDeletionAccessTokenProvider deletionTokens,
+    IHttpClientFactory? httpClientFactory = null)
 {
     public KmIsolatedDevRouteDecision ResolveIngestion(KmIngestionRequest request) =>
         Resolve(isSynthetic: request is not null &&
@@ -292,16 +350,17 @@ public sealed class KmIsolatedDevDispatchRouter(
                 : KmIsolatedDevRouteDecision.Primary();
         }
 
+        var isolatedHttp = httpClientFactory?.CreateClient(KmIsolatedDevHttpClient.ClientName);
         if (isDeletion)
         {
             if (string.IsNullOrWhiteSpace(options.DeletionScope))
                 return KmIsolatedDevRouteDecision.Blocked(
                     "ISOLATED_DEV_DELETION_SCOPE_MISSING",
                     "Isolated KM DEV deletion scope is not configured.");
-            return KmIsolatedDevRouteDecision.IsolatedDeletion(baseUri!, deletionTokens);
+            return KmIsolatedDevRouteDecision.IsolatedDeletion(baseUri!, deletionTokens, isolatedHttp);
         }
 
-        return KmIsolatedDevRouteDecision.IsolatedIngestion(baseUri!, ingestionTokens);
+        return KmIsolatedDevRouteDecision.IsolatedIngestion(baseUri!, ingestionTokens, isolatedHttp);
     }
 
     public bool TryValidateConfiguration(
@@ -318,6 +377,14 @@ public sealed class KmIsolatedDevDispatchRouter(
         {
             errorCode = "ISOLATED_DEV_BASE_URL_INVALID";
             errorMessage = "Isolated KM DEV BaseUrl must be a root HTTPS URI.";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.ConnectHostOverride) &&
+            !IPAddress.TryParse(options.ConnectHostOverride.Trim(), out _))
+        {
+            errorCode = "ISOLATED_DEV_CONNECT_HOST_INVALID";
+            errorMessage = "Isolated KM DEV ConnectHostOverride must be a valid IP address.";
             return false;
         }
 

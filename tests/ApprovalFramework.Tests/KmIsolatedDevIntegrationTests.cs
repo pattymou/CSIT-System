@@ -19,7 +19,7 @@ namespace ApprovalFramework.Tests;
 public sealed class KmIsolatedDevIntegrationTests
 {
     private const string PrimaryBaseUrl = "https://km-dev-da40.duckdns.org:3030";
-    private const string IsolatedBaseUrl = "https://km-dev-iso.duckdns.org:28443";
+    private const string IsolatedBaseUrl = "https://km-dev-da40.duckdns.org:28443";
     private const string Authority = "https://csit-identity-dev.duckdns.org:7443/";
     private const string TokenEndpoint = "https://csit-identity-dev.duckdns.org:7443/connect/token";
     private static readonly string PrimarySecretPath = Path.Combine(Path.GetTempPath(), "csit-primary-da40.secret");
@@ -468,11 +468,29 @@ public sealed class KmIsolatedDevIntegrationTests
 
         Assert.False(isolated.Enabled);
         Assert.Equal(IsolatedBaseUrl, isolated.BaseUrl);
+        Assert.Equal("172.14.1.170", isolated.ConnectHostOverride);
         Assert.Equal(KmIntegrationAuthorization.IsolatedCsitToKmClientId, isolated.ClientId);
         Assert.Equal(KmIntegrationAuthorization.IsolatedKmAudience, isolated.Audience);
         Assert.Null(isolated.ClientSecretFile);
         // Empty AllowedDocumentIds / AllowedEquipmentIds in defaults must FAIL CLOSED until explicitly authorized.
         Assert.False(isolated.SyntheticFilter.HasValidRule());
+    }
+
+    [Fact]
+    public void IsolatedHttpClientHandlerUsesConnectCallbackWithoutBypassingTls()
+    {
+        var invalidOverride = ValidIsolatedOptions();
+        invalidOverride.ConnectHostOverride = "not-an-ip-address";
+        Assert.Equal("ISOLATED_DEV_CONNECT_HOST_INVALID",
+            CreateRouter(invalidOverride).ResolveIngestion(
+                TestReportRequest(AuthorizedSyntheticDocId, "SYNTH-KM-ISO-a.pdf")).ErrorCode);
+
+        var validOptions = ValidIsolatedOptions();
+        validOptions.ConnectHostOverride = "172.14.1.170";
+        using var handler = KmIsolatedDevHttpClient.CreateHandler(validOptions);
+        Assert.False(handler.UseProxy);
+        Assert.NotNull(handler.ConnectCallback);
+        Assert.Null(handler.SslOptions.RemoteCertificateValidationCallback);
     }
 
     private static ClaimsPrincipal ServicePrincipal(string clientId, string audience, string scope) =>

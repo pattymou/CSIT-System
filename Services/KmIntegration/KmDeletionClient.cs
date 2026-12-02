@@ -35,12 +35,14 @@ public sealed class KmDocumentDeletionV2Client(
             return KmDeletionDeliveryResult.Failure(false, route.ErrorCode!);
         Uri? baseUri;
         IKmDeletionAccessTokenProvider tokenProvider;
+        HttpClient targetHttp;
         if (route.Kind == KmIsolatedDevTargetKind.IsolatedDev)
         {
             if (options.TimeoutSeconds < 1)
                 return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
             baseUri = route.BaseUri;
             tokenProvider = route.DeletionTokenProvider!;
+            targetHttp = route.HttpClient ?? http;
         }
         else
         {
@@ -50,6 +52,7 @@ public sealed class KmDocumentDeletionV2Client(
                 options.TimeoutSeconds < 1)
                 return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
             tokenProvider = tokens;
+            targetHttp = http;
         }
 
         string token;
@@ -69,7 +72,7 @@ public sealed class KmDocumentDeletionV2Client(
         message.Headers.Add("Idempotency-Key", request.DeletionRequestId.ToString("D"));
         try
         {
-            using var response = await http.SendAsync(message,
+            using var response = await targetHttp.SendAsync(message,
                 HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
@@ -149,12 +152,14 @@ public sealed class KmDeletionClient(
             return KmDeletionDeliveryResult.Failure(false, route.ErrorCode!);
         Uri? baseUri;
         IKmDeletionAccessTokenProvider tokenProvider;
+        HttpClient targetHttp;
         if (route.Kind == KmIsolatedDevTargetKind.IsolatedDev)
         {
             if (options.TimeoutSeconds < 1)
                 return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
             baseUri = route.BaseUri;
             tokenProvider = route.DeletionTokenProvider!;
+            targetHttp = route.HttpClient ?? http;
         }
         else
         {
@@ -164,6 +169,7 @@ public sealed class KmDeletionClient(
                 options.TimeoutSeconds < 1)
                 return KmDeletionDeliveryResult.Failure(false, "CONFIGURATION");
             tokenProvider = tokens;
+            targetHttp = http;
         }
 
         string token;
@@ -183,7 +189,7 @@ public sealed class KmDeletionClient(
         message.Headers.Add("Idempotency-Key", request.DeletionRequestId.ToString("D"));
         try
         {
-            using var response = await http.SendAsync(message,
+            using var response = await targetHttp.SendAsync(message,
                 HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode == HttpStatusCode.Accepted)
             {

@@ -68,12 +68,14 @@ public sealed class KmIntegrationClient(
             return KmDeliveryResult.Failure(false, route.ErrorCode!, route.ErrorMessage!);
         Uri? baseUri;
         IKmIntegrationAccessTokenProvider tokenProvider;
+        HttpClient targetHttp;
         if (route.Kind == KmIsolatedDevTargetKind.IsolatedDev)
         {
             if (options.TimeoutSeconds <= 0)
                 return KmDeliveryResult.Failure(false, "CONFIGURATION", "KM integration configuration is incomplete.");
             baseUri = route.BaseUri;
             tokenProvider = route.IngestionTokenProvider!;
+            targetHttp = route.HttpClient ?? http;
         }
         else
         {
@@ -83,6 +85,7 @@ public sealed class KmIntegrationClient(
                 !string.IsNullOrEmpty(baseUri.Fragment) || options.TimeoutSeconds <= 0)
                 return KmDeliveryResult.Failure(false, "CONFIGURATION", "KM integration configuration is incomplete.");
             tokenProvider = tokens;
+            targetHttp = http;
         }
 
         string accessToken;
@@ -104,7 +107,7 @@ public sealed class KmIntegrationClient(
         message.Headers.Add("Idempotency-Key", request.EventId.ToString("D"));
         try
         {
-            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var response = await targetHttp.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
                 KmIngestionResponse? payload;
@@ -142,7 +145,7 @@ public sealed class KmIntegrationClient(
         if (!options.Enabled)
             return KmDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
         if (!TryResolveTarget(options, isolatedDev?.ResolveDocumentLibrary(request),
-                out var baseUri, out var tokenProvider, out var failure))
+                out var baseUri, out var tokenProvider, out var targetHttp, out var failure))
             return failure!;
 
         string accessToken;
@@ -165,7 +168,7 @@ public sealed class KmIntegrationClient(
         message.Headers.Add("Idempotency-Key", request.CsitJobId.ToString("D"));
         try
         {
-            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var response = await targetHttp!.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
                 DocumentLibraryIngestionResponse? payload;
@@ -217,7 +220,7 @@ public sealed class KmIntegrationClient(
         if (requireEnabled && !options.Enabled)
             return KmDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
         if (!TryResolveTarget(options, isolatedDev?.ResolveDocumentJobV2(request),
-                out var baseUri, out var tokenProvider, out var failure))
+                out var baseUri, out var tokenProvider, out var targetHttp, out var failure))
             return failure!;
 
         string accessToken;
@@ -240,7 +243,7 @@ public sealed class KmIntegrationClient(
         message.Headers.Add("Idempotency-Key", request.EventId.ToString("D"));
         try
         {
-            using var response = await http.SendAsync(message,
+            using var response = await targetHttp!.SendAsync(message,
                 HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
@@ -340,7 +343,7 @@ public sealed class KmIntegrationClient(
         if (!options.Enabled)
             return KmDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
         if (!TryResolveTarget(options, isolatedDev?.ResolveEquipmentAggregate(request),
-                out var baseUri, out var tokenProvider, out var failure))
+                out var baseUri, out var tokenProvider, out var targetHttp, out var failure))
             return failure!;
         string accessToken;
         try { accessToken = await tokenProvider!.GetAccessTokenAsync(cancellationToken); }
@@ -361,7 +364,7 @@ public sealed class KmIntegrationClient(
         message.Headers.Add("Idempotency-Key", request.RequestId.ToString("D"));
         try
         {
-            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead,
+            using var response = await targetHttp!.SendAsync(message, HttpCompletionOption.ResponseHeadersRead,
                 timeout.Token);
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
@@ -413,7 +416,7 @@ public sealed class KmIntegrationClient(
         if (!options.Enabled)
             return KmMetadataChangeDeliveryResult.Failure(false, "DISABLED", "KM integration is disabled.");
         if (!TryResolveTarget(options, isolatedDev?.ResolveMetadataChange(request),
-                out var baseUri, out var tokenProvider, out var failure))
+                out var baseUri, out var tokenProvider, out var targetHttp, out var failure))
             return KmMetadataChangeDeliveryResult.Failure(
                 false, failure!.ErrorCode!, failure.ErrorMessage!);
         string accessToken;
@@ -435,7 +438,7 @@ public sealed class KmIntegrationClient(
         message.Headers.Add("Idempotency-Key", request.ChangeId.ToString("D"));
         try
         {
-            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead,
+            using var response = await targetHttp!.SendAsync(message, HttpCompletionOption.ResponseHeadersRead,
                 timeout.Token);
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
@@ -474,6 +477,7 @@ public sealed class KmIntegrationClient(
         KmIsolatedDevRouteDecision? route,
         out Uri? baseUri,
         out IKmIntegrationAccessTokenProvider? tokenProvider,
+        out HttpClient? targetHttp,
         out KmDeliveryResult? failure)
     {
         var decision = route ?? KmIsolatedDevRouteDecision.Primary();
@@ -481,6 +485,7 @@ public sealed class KmIntegrationClient(
         {
             baseUri = null;
             tokenProvider = null;
+            targetHttp = null;
             failure = KmDeliveryResult.Failure(false, decision.ErrorCode!, decision.ErrorMessage!);
             return false;
         }
@@ -490,23 +495,27 @@ public sealed class KmIntegrationClient(
             {
                 baseUri = null;
                 tokenProvider = null;
+                targetHttp = null;
                 failure = KmDeliveryResult.Failure(false, "CONFIGURATION",
                     "KM integration configuration is incomplete.");
                 return false;
             }
             baseUri = decision.BaseUri;
             tokenProvider = decision.IngestionTokenProvider;
+            targetHttp = decision.HttpClient ?? http;
             failure = null;
             return true;
         }
         if (!TryGetBaseUri(options, out baseUri))
         {
             tokenProvider = null;
+            targetHttp = null;
             failure = KmDeliveryResult.Failure(false, "CONFIGURATION",
                 "KM integration configuration is incomplete.");
             return false;
         }
         tokenProvider = tokens;
+        targetHttp = http;
         failure = null;
         return true;
     }

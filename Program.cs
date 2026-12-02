@@ -275,6 +275,17 @@ else
     builder.Services.AddSingleton<IKmIsolatedDevDeletionAccessTokenProvider,
         UnavailableKmIsolatedDevAccessTokenProvider>();
 }
+if (useSharedIdentity)
+{
+    builder.Services.AddHttpClient(KmIsolatedDevHttpClient.ClientName, http =>
+        {
+            http.DefaultRequestVersion = HttpVersion.Version20;
+            http.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+        })
+        .ConfigurePrimaryHttpMessageHandler(provider =>
+            KmIsolatedDevHttpClient.CreateHandler(
+                provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<KmIsolatedDevOptions>>().Value));
+}
 builder.Services.AddSingleton<KmIsolatedDevDispatchRouter>();
 builder.Services.AddSingleton<KmIsolatedDevResourceGuard>();
 builder.Services.AddHttpClient<IKmIntegrationClient, KmIntegrationClient>();
