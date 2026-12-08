@@ -13,6 +13,12 @@ public sealed record KmEquipmentLiveStatus(
     string EquipmentId, string EquipmentName, string? Model,
     bool IsInUse, string Custodian, DateTimeOffset CheckedAtUtc);
 
+public sealed record KmEquipmentSearchItem(
+    string EquipmentId, string EquipmentName, string? Model, DateTimeOffset CheckedAtUtc);
+
+public sealed record KmEquipmentSearchPage(
+    IReadOnlyList<KmEquipmentSearchItem> Items, int Page, int PageSize, bool HasMore);
+
 public sealed record KmAuthorityAccessStatus(
     Guid Subject, bool IsActive, string? IdentityCategory,
     string? Department, long SecurityVersion, long? KmAuthorizationVersion,
@@ -115,6 +121,46 @@ public sealed class KmEquipmentLiveStatusService(
             return (KmAuthorityLookupOutcome.Active,
                 new KmEquipmentLiveStatus(equipment.Id, equipment.Name, equipment.Model,
                     isInUse, custodian, time.GetUtcNow()));
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (KmAuthorityLookupOutcome.Unavailable, null);
+        }
+    }
+}
+
+public sealed class KmEquipmentSearchService(
+    IDbContextFactory<AppDbContext> dbFactory,
+    IKmAuthorityAccessLookup authority,
+    TimeProvider? clock = null)
+{
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
+
+    public async Task<(KmAuthorityLookupOutcome Outcome, KmEquipmentSearchPage? Page)> SearchAsync(
+        Guid subject, string query, int page, int pageSize, CancellationToken cancellationToken)
+    {
+        var identity = await authority.GetAsync(subject, cancellationToken);
+        if (identity.Outcome != KmAuthorityLookupOutcome.Active)
+            return (identity.Outcome, null);
+
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+            var term = query.Trim().ToLowerInvariant();
+            var rows = await db.Apparatuses.AsNoTracking()
+                .Where(x => x.ModuleCode == "equipment" &&
+                    (x.Name.ToLower().Contains(term) ||
+                     (x.Model != null && x.Model.ToLower().Contains(term))))
+                .OrderBy(x => x.Name).ThenBy(x => x.Id)
+                .Skip((page - 1) * pageSize).Take(pageSize + 1)
+                .Select(x => new { x.Id, x.Name, x.Model })
+                .ToListAsync(cancellationToken);
+            var checkedAt = time.GetUtcNow();
+            var items = rows.Take(pageSize)
+                .Select(x => new KmEquipmentSearchItem(x.Id, x.Name, x.Model, checkedAt))
+                .ToArray();
+            return (KmAuthorityLookupOutcome.Active,
+                new KmEquipmentSearchPage(items, page, pageSize, rows.Count > pageSize));
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {

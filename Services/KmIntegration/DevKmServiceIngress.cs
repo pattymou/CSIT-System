@@ -48,7 +48,7 @@ public static partial class DevKmServiceIngress
                  VendorFileContentPath().IsMatch(path) || EquipmentDocumentContentPath().IsMatch(path) ||
                  TestReportCorrelationPath().IsMatch(path) || DocumentAccessPolicyPath().IsMatch(path) ||
                  IdentityAccessStatusPath().IsMatch(path) || KmAccessStatusPath().IsMatch(path) ||
-                 EquipmentLiveStatusPath().IsMatch(path)));
+                 EquipmentLiveStatusPath().IsMatch(path) || EquipmentSearchPath().IsMatch(path)));
     }
 
     [GeneratedRegex(@"^/api/integrations/km/v1/documents/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/versions/[1-9][0-9]*/content$",
@@ -86,4 +86,8 @@ public static partial class DevKmServiceIngress
     [GeneratedRegex(@"^/api/integrations/km/v2/equipment/[^/?#]{1,100}/live-status$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EquipmentLiveStatusPath();
+
+    [GeneratedRegex(@"^/api/integrations/km/v2/equipment/search$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EquipmentSearchPath();
 }

@@ -24,6 +24,8 @@ public sealed class DevKmServiceIngressTests
     [InlineData("GET", Vendor, true)]
     [InlineData("GET", Equipment, true)]
     [InlineData("GET", "/api/integrations/km/v2/equipment/TEST-001/live-status", true)]
+    [InlineData("GET", "/api/integrations/km/v2/equipment/search", true)]
+    [InlineData("POST", "/api/integrations/km/v2/equipment/search", false)]
     [InlineData("GET", "/api/integrations/km/v2/identities/11111111-1111-1111-1111-111111111111/km-access-status", true)]
     [InlineData("POST", "/api/integrations/km/v1/ingestion-status", true)]
     [InlineData("POST", "/api/integrations/km/v2/document-jobs/status", true)]

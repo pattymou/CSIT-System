@@ -323,6 +323,7 @@ builder.Services.AddScoped<KmIdentityAccessService>();
 builder.Services.AddHttpClient<IKmAuthorityAccessLookup, KmAuthorityAccessLookup>(http =>
     http.Timeout = TimeSpan.FromSeconds(5));
 builder.Services.AddScoped<KmEquipmentLiveStatusService>();
+builder.Services.AddScoped<KmEquipmentSearchService>();
 builder.Services.AddHostedService<KmSyncBackgroundService>();
 builder.Services.AddHostedService<KmMetadataChangeBackgroundService>();
 builder.Services.AddScoped<DocumentLibraryArchiveWorker>();

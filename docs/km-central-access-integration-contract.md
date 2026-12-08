@@ -1,6 +1,6 @@
 # KM 中央使用資格與來源授權介接契約（DEV）
 
-依據 [KM 使用資格與專區隔離契約](https://github.com/pattymou/KM-System/blob/54e19ea5ac38969e11aaaa8f772863c265616130/docs/KM_ACCESS_CAPABILITIES.md) 與本版 CSIT／Shared Identity 實作。本文件描述 DEV 介接，不代表 KM 3030 已更新或完成真實登入驗收。
+依據 [KM 使用資格與專區隔離原始需求](https://github.com/pattymou/KM-System/blob/54e19ea5ac38969e11aaaa8f772863c265616130/docs/KM_ACCESS_CAPABILITIES.md)、本版 CSIT／Shared Identity 實作及後續 KM DEV 中央授權政策。本文件描述 DEV 介接，不代表真實登入驗收已完成。
 
 ## 系統資格與角色
 
@@ -8,7 +8,7 @@ Shared Identity 使用原有 `SystemAccess`、`SystemRole`、`UserSystemRole`，
 
 共用帳號管理頁可分別設定 CSIT 使用資格與 KM User／Admin／撤銷。KM 管理寫入需 CSIT 帳號管理 M2M token、具現行 CSIT Admin 的 actor、不同於 actor 的目標帳號及 correlation ID。CSIT Team Leader 不可管理 KM。CSIT 資格關閉時保留已核實的 `CsitStaff`／`RdApplicant` 身分類別，供 KM 分類；CSIT OIDC policy 仍要求啟用的 CSIT 資格。
 
-為避免現有 KM Control Grant 被無條件清除，尚無 KM 中央紀錄的既有 CSIT 帳號仍可通過原 `km-dev` OIDC 入口，但 KM Control 綁定與 instance Grant 仍是必要的最後授權。**這是遷移相容期，不代表取得中央 KM 使用資格。**一旦建立 KM 紀錄，`Disabled` 會優先拒絕原路徑。要完全移除相容期，KM 管理者須依原 Control 綁定逐筆核對並授予中央資格；不得批量授予全部 CSIT 帳號。
+Shared Identity 仍保留尚無 KM 中央紀錄時的舊 `km-dev` OIDC 相容路徑；這條路徑本身不授予 KM 使用資格。依本次 KM DEV `d9eecbcef75455614eb09792a5ed37090bdd0d39` 的中央授權與環境政策，KM 端須以當前中央 KM Access 決定准入，不再要求個別 DA40／TEST Grant，亦不遷移原 37 個 KM 本地帳號。顯式 `Disabled` 在 Shared Identity 入口即拒絕；KM 的既有 Session 仍須逐次核對中央狀態與版本。不得批量授予全部 CSIT 帳號。
 
 ## OIDC
 
@@ -23,9 +23,9 @@ Shared Identity 使用原有 `SystemAccess`、`SystemRole`、`UserSystemRole`，
 | `GET https://csit-identity-dev.duckdns.org:7443/internal/km/access-status/{subject}` | HTTPS Basic，僅原 `km-dev` 或 CSIT OIDC confidential client；`Cache-Control: no-store` | `subject`, `account`, `department`, `identityCategory`, `csitAccessActive`, `csitRoles`, `kmAccessStatus`, `kmRole`, `isActive`, `securityVersion`, `kmAuthorizationVersion`, `csitAuthorizationVersion`, `checkedAtUtc`；未知 ID 404、憑證不符 401、非 HTTPS 400。`NotConfigured` 並非 KM 授權。 |
 | `PUT /internal/management/csit/accounts/{subject}/km-access` | HTTPS；`csit-provisioning-dev` M2M `identity.accounts.manage`，有效 CSIT Admin actor；拒絕自我修改 | JSON `{enabled, role, actorIdentityUserId, correlationId}`；啟用時 role 僅 `User`／`Admin`，撤銷時為 null；200 回傳身分／KM 版本／correlation ID；錯誤 400／403／409，來源故障 5xx。所有變更稽核並增 KM 授權版本。 |
 | `GET https://csit-dev-da40.duckdns.org:7444/api/integrations/km/v2/identities/{subject}/km-access-status` | 原 `km-csit-integration-dev` M2M bearer、audience `csit.integration.dev`、scope `csit.document.read` | CSIT 代理上列權威狀態；未知 ID 404、權威不可用或時間戳超過 60 秒 503、M2M 無效 401／403；`no-store`。 |
-| `GET .../api/integrations/km/v2/identities/{subject}/access-status` | 同上 | 原 CSIT 來源授權查詢；新增 KM 欄位 `kmAccessStatus`, `kmRole`, `kmAuthorizationVersion`, `csitAccessActive`。顯式 KM-only 可回傳有效 KM 身分類別與部門；撤權後 `isActive=false`。舊相容帳號仍須原 KM Control Grant。 |
+| `GET .../api/integrations/km/v2/identities/{subject}/access-status` | 同上 | 原 CSIT 來源授權查詢；新增 KM 欄位 `kmAccessStatus`, `kmRole`, `kmAuthorizationVersion`, `csitAccessActive`。顯式 KM-only 可回傳有效 KM 身分類別與部門；撤權後 `isActive=false`。舊 OIDC 相容路徑不構成中央 KM 授權。 |
 
-KM 須將 subject 與自己已驗證的真實 Session 綁定，逐次核對 `isActive`、`securityVersion`、`kmAuthorizationVersion`、分類及部門。中央資格不取代 KM Control 帳號綁定、instance Grant 或文件來源政策。KM Admin 也不能跨部門讀取 TestReport 或驗證附件。若權威狀態不可用，維持拒絕。
+KM 須將 subject 與自己已驗證的真實 Session 綁定，逐次核對 `isActive`、`securityVersion`、`kmAuthorizationVersion`、分類及部門。中央資格不取代文件來源政策。KM Admin 也不能跨部門讀取 TestReport 或驗證附件。若權威狀態不可用，維持拒絕。
 
 ## 文件來源政策
 
@@ -39,6 +39,12 @@ CSIT 目前無獨立認證案件／認證報告來源模型及穩定 ID、版本
 
 200 僅回 `equipmentId`, `equipmentName`, `model`, `isInUse`, `custodian`, `checkedAtUtc`。`isInUse` 只由權威 `Borrowed` 預約狀態判定；未來或已核准但未借出的預約不算使用中，逾期未歸還仍算使用中。保管人取現行設備保管人資料。查無設備 404，無 KM 資格 403，身分／預約／保管人權威不可確認 503 `unable_to_confirm`，M2M 無效 401／403。回應不含目前使用者、預約人、預約詳情、歷史、維修、校正或其他完整設備 DTO 欄位。
 
+### 設備名稱／型號搜尋
+
+`GET https://csit-dev-da40.duckdns.org:7444/api/integrations/km/v2/equipment/search?subject={identityGuid}&q={term}&page=1&pageSize=20` 沿用同一 KM M2M bearer、audience `csit.integration.dev`、scope `csit.document.read`、中央 KM Access 及身分類別檢查。`subject` 必須由 KM 後端目前有效 Session 的已驗證 subject 取得，前端不能指定或覆寫。查詢字串去除前後空白後長度 2–100，名稱與型號皆做不分大小寫的文字包含搜尋；`page` 為 1–100，`pageSize` 為 1–50，省略時為 1／20。結果按名稱、設備 ID 排序。回應 `no-store`。
+
+200 回應 `{ "items": [{ "equipmentId": "...", "equipmentName": "...", "model": "...", "checkedAtUtc": "..." }], "page": 1, "pageSize": 20, "hasMore": false }`；每筆只有指定四欄，`items=[]` 表示已確認沒有符合設備。`hasMore` 供分頁，單次最多 50 筆；不回傳完整內部設備 DTO。參數無效 400 `invalid_request`，M2M 無效 401／403，KM 資格不符 403 `km_access_denied`，身分或設備資料權威不可確認 503 `authority_unavailable`／`unable_to_confirm`。選定設備後呼叫既有 `GET /api/integrations/km/v2/equipment/{equipmentId}/live-status?subject={identityGuid}`，保留其原有授權要求。
+
 ## 上線檢查
 
-KM 3030 需更新為同時核對中央 KM 版本及原 Control Grant，並以原本的五個合成帳號與真實內部、RD-A／RD-B 身分完成登入、撤權、部門隔離與權威故障驗收。正式上線前須取得既有 Control 綁定／Grant 的核對清單，逐筆賦予中央 KM 資格，之後才可移除相容期的 CSIT eligibility fallback。認證來源與歷史版本政策另需真實業務模型及核准規則；在此之前持續拒絕。
+KM DEV 已轉向中央 KM Access 與環境政策；正式驗收仍須以真實內部、RD-A／RD-B 身分完成登入、撤權、部門隔離與權威故障測試。正式上線前須逐筆確認合法中央 KM 資格；不可批量授予所有 CSIT 帳號。認證來源與歷史版本政策另需真實業務模型及核准規則；在此之前持續拒絕。
