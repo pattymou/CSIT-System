@@ -11,8 +11,25 @@ namespace SIT.DepartmentSystem.Web.Controllers;
 public sealed class KmDocumentAccessController(
     KmDocumentAccessPolicyService policyService,
     KmIdentityAccessService identityService,
-    KmIsolatedDevResourceGuard? isolatedGuard = null) : ControllerBase
+    KmIsolatedDevResourceGuard? isolatedGuard = null,
+    IKmAuthorityAccessLookup? kmAuthority = null) : ControllerBase
 {
+    [HttpGet("identities/{subject:guid}/km-access-status")]
+    public async Task<IActionResult> GetKmAccessStatus(Guid subject,
+        CancellationToken cancellationToken = default)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (subject == Guid.Empty) return NotFound();
+        if (kmAuthority is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { error = "identity_authority_unavailable" });
+        var result = await kmAuthority.GetAsync(subject, cancellationToken);
+        if (result.Outcome == KmAuthorityLookupOutcome.Unavailable)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { error = "identity_authority_unavailable" });
+        return result.Status is null ? NotFound() : Ok(result.Status);
+    }
+
     [HttpGet("documents/{documentId:guid}/access-policy")]
     public async Task<IActionResult> GetDocumentAccessPolicy(
         Guid documentId,

@@ -83,21 +83,22 @@ public sealed class KmDocumentAccessPolicyService(
         var canonicalDocumentId = current.Policy.DocumentId;
         var sourceType = current.Policy.SourceType;
 
-        if (sourceType == KmAnalysisSourceTypes.TestReport)
+        if (sourceType is KmAnalysisSourceTypes.TestReport or
+            KmAnalysisSourceTypes.VerificationApplicationAttachment)
         {
             if (scope != KmDocumentAccessScopes.DepartmentExclusive)
                 throw new InvalidOperationException(
-                    "Test reports must remain DepartmentExclusive and cannot be granted SharedTechnical or CsitInternal scope.");
+                    "Case reports and verification attachments must remain DepartmentExclusive.");
             if (allowedDepartments.Count > 0 || allowedAccounts.Count > 0)
                 throw new InvalidOperationException(
-                    "Test reports cannot be granted cross-department or account-level bypass grants.");
+                    "Case reports and verification attachments cannot have cross-department grants.");
             if (string.IsNullOrWhiteSpace(current.Policy.OwningDepartment))
                 throw new InvalidOperationException(
-                    "TestReport owningDepartment must originate from the source business record and cannot be assigned via ACL override.");
+                    "The owning department must originate from the source business record.");
             if (!string.IsNullOrWhiteSpace(owningDepartment) &&
                 !string.Equals(owningDepartment, current.Policy.OwningDepartment, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
-                    "TestReport owningDepartment must originate from the source business record and cannot be transferred via ACL override.");
+                    "The owning department cannot be transferred by an ACL override.");
             owningDepartment = current.Policy.OwningDepartment;
         }
 
@@ -397,13 +398,9 @@ public sealed class KmDocumentAccessPolicyService(
 
         var explicitOverride = await GetLatestExplicitPolicyAsync(
             db, canonicalDocId, KmAnalysisSourceTypes.VerificationApplicationAttachment, cancellationToken);
-        var owningDepartment = explicitOverride?.Policy.OwningDepartment ?? NormalizeDepartment(app.Department);
-        var grants = explicitOverride is not null && !explicitOverride.Policy.IsRevoked
-            ? new KmDocumentApprovedGrants(
-                SharedTechnicalApproved: false,
-                explicitOverride.Policy.AllowedDepartments ?? [],
-                explicitOverride.Policy.AllowedAccounts ?? [])
-            : new KmDocumentApprovedGrants(false, [], []);
+        var owningDepartment = NormalizeDepartment(app.Department);
+        // Existing overrides cannot change the source case's department or grant another department.
+        var grants = new KmDocumentApprovedGrants(false, [], []);
         var permissionVersion = explicitOverride?.PermissionVersion ?? 1;
         var explicitlyRevoked = explicitOverride?.Policy.IsRevoked == true;
 

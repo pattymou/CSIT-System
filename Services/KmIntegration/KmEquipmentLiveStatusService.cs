@@ -1,0 +1,124 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using SIT.DepartmentSystem.Web.Data;
+using SIT.DepartmentSystem.Web.Entities;
+
+namespace SIT.DepartmentSystem.Web.Services.KmIntegration;
+
+public sealed record KmEquipmentLiveStatus(
+    string EquipmentId, string EquipmentName, string? Model,
+    bool IsInUse, string Custodian, DateTimeOffset CheckedAtUtc);
+
+public sealed record KmAuthorityAccessStatus(
+    Guid Subject, bool IsActive, string? IdentityCategory,
+    string? Department, long SecurityVersion, long? KmAuthorizationVersion,
+    string? Account = null, string? KmAccessStatus = null, string? KmRole = null,
+    bool CsitAccessActive = false, long? CsitAuthorizationVersion = null,
+    DateTimeOffset? CheckedAtUtc = null, string? CsitRoles = null);
+
+public enum KmAuthorityLookupOutcome { Active, Denied, Unavailable }
+public sealed record KmAuthorityLookup(KmAuthorityLookupOutcome Outcome, KmAuthorityAccessStatus? Status);
+
+public interface IKmAuthorityAccessLookup
+{
+    Task<KmAuthorityLookup> GetAsync(Guid subject, CancellationToken cancellationToken);
+}
+
+public sealed class KmAuthorityAccessLookup(HttpClient http, IConfiguration configuration)
+    : IKmAuthorityAccessLookup
+{
+    public async Task<KmAuthorityLookup> GetAsync(Guid subject, CancellationToken cancellationToken)
+    {
+        var clientId = configuration["SharedIdentity:ClientId"];
+        var secret = configuration["SharedIdentity:ClientSecret"];
+        var authority = configuration["SharedIdentity:Authority"];
+        if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(secret) ||
+            string.IsNullOrWhiteSpace(authority))
+            return new(KmAuthorityLookupOutcome.Unavailable, null);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{authority.TrimEnd('/')}/internal/km/access-status/{subject:D}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes($"{clientId}:{secret}")));
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+        try
+        {
+            using var response = await http.SendAsync(request, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return new(KmAuthorityLookupOutcome.Denied, null);
+            if (!response.IsSuccessStatusCode)
+                return new(KmAuthorityLookupOutcome.Unavailable, null);
+            var status = await response.Content.ReadFromJsonAsync<KmAuthorityAccessStatus>(cancellationToken);
+            if (status is null || status.Subject != subject ||
+                status.KmAccessStatus is not ("Active" or "Disabled" or "Pending" or "NotConfigured") ||
+                status.CheckedAtUtc is null ||
+                Math.Abs((DateTimeOffset.UtcNow - status.CheckedAtUtc.Value).TotalSeconds) > 60 ||
+                string.IsNullOrWhiteSpace(status.Account) ||
+                string.IsNullOrWhiteSpace(status.Department))
+                return new(KmAuthorityLookupOutcome.Unavailable, null);
+            if (
+                !status.IsActive || status.KmAuthorizationVersion is null ||
+                status.IdentityCategory is not ("CsitStaff" or "RdApplicant") ||
+                status.KmRole is not ("User" or "Admin"))
+                return new(KmAuthorityLookupOutcome.Denied, status);
+            return new(KmAuthorityLookupOutcome.Active, status);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            if (cancellationToken.IsCancellationRequested) throw;
+            return new(KmAuthorityLookupOutcome.Unavailable, null);
+        }
+    }
+}
+
+public sealed class KmEquipmentLiveStatusService(
+    IDbContextFactory<AppDbContext> dbFactory,
+    IKmAuthorityAccessLookup authority,
+    TimeProvider? clock = null)
+{
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
+
+    public async Task<(KmAuthorityLookupOutcome Outcome, KmEquipmentLiveStatus? Equipment)> GetAsync(
+        Guid subject, string equipmentId, CancellationToken cancellationToken)
+    {
+        if (subject == Guid.Empty || string.IsNullOrWhiteSpace(equipmentId))
+            return (KmAuthorityLookupOutcome.Denied, null);
+        var identity = await authority.GetAsync(subject, cancellationToken);
+        if (identity.Outcome != KmAuthorityLookupOutcome.Active)
+            return (identity.Outcome, null);
+
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+            // Select only allowed equipment columns. Reservation rows never leave CSIT.
+            var equipment = await db.Apparatuses.AsNoTracking()
+                .Where(x => x.Id == equipmentId && x.ModuleCode == "equipment")
+                .Select(x => new { x.Id, x.Name, x.Model, x.CustodianAccount })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (equipment is null) return (KmAuthorityLookupOutcome.Active, null);
+            if (string.IsNullOrWhiteSpace(equipment.CustodianAccount))
+                return (KmAuthorityLookupOutcome.Unavailable, null);
+
+            var custodian = await db.Users.AsNoTracking()
+                .Where(x => x.Account.ToLower() == equipment.CustodianAccount.ToLower())
+                .Select(x => x.DisplayName).SingleOrDefaultAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(custodian))
+                return (KmAuthorityLookupOutcome.Unavailable, null);
+
+            var isInUse = await db.ReservationItems.AsNoTracking().AnyAsync(x =>
+                x.ApparatusId == equipment.Id && x.Reservation.Status == ReservationStatus.Borrowed,
+                cancellationToken);
+            return (KmAuthorityLookupOutcome.Active,
+                new KmEquipmentLiveStatus(equipment.Id, equipment.Name, equipment.Model,
+                    isInUse, custodian, time.GetUtcNow()));
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (KmAuthorityLookupOutcome.Unavailable, null);
+        }
+    }
+}

@@ -12,6 +12,22 @@ public sealed class InternalAccountCreationService(
     SharedIdentityProvisioningClient provisioningClient,
     IBusinessWriteAuthorizationGuard businessWrite)
 {
+    public async Task<KmAccessManagementResult> SetKmAccessAsync(
+        ClaimsPrincipal principal, Guid identityUserId, bool enabled, string? role,
+        CancellationToken cancellationToken = default)
+    {
+        await businessWrite.DemandAsync(cancellationToken);
+        var actor = await actorResolver.ResolveAsync(principal, cancellationToken);
+        if (!actor.IsAdmin || identityUserId == actor.IdentityUserId)
+            throw new UnauthorizedAccessException("Only an administrator may change another account's KM access.");
+        var accounts = await provisioningClient.ListAccountsAsync(cancellationToken);
+        if (!accounts.Any(x => x.IdentityUserId == identityUserId))
+            throw new ArgumentException("The target identity is not in the managed account list.");
+        return await provisioningClient.SetKmAccessAsync(identityUserId,
+            new KmAccessManagementRequest(enabled, role, actor.IdentityUserId, Guid.NewGuid()),
+            cancellationToken);
+    }
+
     public const string TemporaryPasswordReissueUnsupportedMessage =
         "此帳號不支援在 CSIT 重新核發臨時密碼，請洽 Shared Identity 管理員。";
 
@@ -38,6 +54,8 @@ public sealed class InternalAccountCreationService(
     {
         await businessWrite.DemandAsync(cancellationToken);
         var actor = await actorResolver.ResolveAsync(principal, cancellationToken);
+        if (!form.CsitAccessEnabled && !actor.IsAdmin)
+            throw new UnauthorizedAccessException("Only an administrator may create an identity without CSIT access.");
         var role = form.CsitRole ?? throw new ArgumentException("CSIT Role is required.");
         var team = ProvisioningActorResolver.AuthorizeTarget(actor, form.TeamCode, role);
         var access = role == CsitProvisioningRole.Admin
@@ -46,7 +64,7 @@ public sealed class InternalAccountCreationService(
         var request = new InternalAccountProvisioningRequest(
             form.EmployeeNo, form.Account, form.DisplayName, form.Department, team.Code,
             form.Position, form.Email, form.Extension, role, access, actor.IdentityUserId,
-            Guid.NewGuid(), idempotencyKey);
+            Guid.NewGuid(), idempotencyKey, form.CsitAccessEnabled);
         return await provisioningClient.CreateAsync(request, cancellationToken);
     }
 
@@ -96,7 +114,10 @@ public sealed class InternalAccountCreationService(
                 x.CreatedByIdentityUserId,
                 x.CreatedByAccount,
                 leaderAccounts.Contains(x.Account),
-                x.CanReissueTemporaryPassword))
+                x.CanReissueTemporaryPassword,
+                x.KmAccessStatus,
+                x.KmRole,
+                x.KmAuthorizationVersion))
             .ToList();
     }
 
@@ -116,6 +137,9 @@ public sealed class InternalAccountCreationService(
             throw new ArgumentException("目前帳號角色不受支援。");
         var requestedRole = form.CsitRole ?? throw new ArgumentException("CSIT Role is required.");
         var requestedStatus = form.AccountStatus ?? throw new ArgumentException("AccountStatus is required.");
+        if (form.CsitAccessEnabled !=
+            string.Equals(target.SystemAccessStatus, "Active", StringComparison.Ordinal) && !actor.IsAdmin)
+            throw new UnauthorizedAccessException("Only an administrator may change CSIT access.");
         var allowedTeams = actor.Teams.Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (!actor.IsAdmin)
@@ -143,7 +167,7 @@ public sealed class InternalAccountCreationService(
         var request = new InternalAccountManagementRequest(
             form.EmployeeNo, form.DisplayName, form.Department, team.Code, form.Position,
             form.Email, form.Extension, requestedRole, access, requestedStatus,
-            actor.IdentityUserId, Guid.NewGuid());
+            actor.IdentityUserId, Guid.NewGuid(), form.CsitAccessEnabled);
         return await provisioningClient.UpdateAccountAsync(form.IdentityUserId, request, cancellationToken);
     }
 

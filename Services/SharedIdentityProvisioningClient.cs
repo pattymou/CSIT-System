@@ -24,6 +24,37 @@ public sealed class SharedIdentityProvisioningClient(
         Converters = { new JsonStringEnumConverter() }
     };
 
+    public async Task<KmAccessManagementResult> SetKmAccessAsync(
+        Guid subject, KmAccessManagementRequest request, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var client = httpClientFactory.CreateClient(nameof(SharedIdentityProvisioningClient));
+            var token = await GetTokenAsync(client, "identity.accounts.manage", cancellationToken);
+            using var message = new HttpRequestMessage(HttpMethod.Put,
+                $"internal/management/csit/accounts/{subject:D}/km-access")
+            {
+                Content = JsonContent.Create(request, options: Json)
+            };
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await client.SendAsync(message,
+                HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw await ToExceptionAsync(response, request.CorrelationId, cancellationToken);
+            return await response.Content.ReadFromJsonAsync<KmAccessManagementResult>(Json, cancellationToken)
+                   ?? throw new SharedIdentityProvisioningException("Shared Identity returned an empty KM access response.");
+        }
+        catch (SharedIdentityProvisioningException) { throw; }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new SharedIdentityProvisioningException("KM access management timed out.", null, exception);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new SharedIdentityProvisioningException("Shared Identity is currently unavailable.", null, exception);
+        }
+    }
+
     public async Task<InternalAccountProvisioningResult> CreateAsync(
         InternalAccountProvisioningRequest request,
         CancellationToken cancellationToken = default)

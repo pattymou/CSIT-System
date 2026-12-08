@@ -161,6 +161,15 @@
                 </header>
 
                 <div class="edit-grid option-form-grid">
+                    @if (_options.Actor.IsAdmin)
+                    {
+                        <div class="form-row">
+                            <label for="account-csit-access">CSIT 使用資格</label>
+                            <InputCheckbox id="account-csit-access" @bind-Value="_editorForm.CsitAccessEnabled"
+                                           disabled="@IsEditingSelf" />
+                            <div class="account-field-hint">取消後仍保留身分類別，但不能登入 CSIT 業務功能。KM 使用資格另行設定。</div>
+                        </div>
+                    }
                     <div class="form-row">
                         <label for="account-role">CSIT Role <span class="required-mark">*</span></label>
                         <InputSelect id="account-role" @bind-Value="_editorForm.CsitRole" @bind-Value:after="RoleChanged"
@@ -334,6 +343,7 @@
                                 <th>Team</th>
                                 <th>Position / 職稱</th>
                                 <th>Email</th>
+                                <th>KM Access</th>
                                 <th>CSIT Role</th>
                                 <th>資料操作權限</th>
                                 <th>狀態</th>
@@ -343,7 +353,7 @@
                         <tbody>
                             @if (!FilteredAccounts.Any())
                             {
-                                <tr><td colspan="12" class="empty-row">沒有符合條件的帳號。</td></tr>
+                                <tr><td colspan="13" class="empty-row">沒有符合條件的帳號。</td></tr>
                             }
                             else
                             {
@@ -382,6 +392,21 @@
                                         <td>@ValueOrDash(account.TeamCode)</td>
                                         <td>@ValueOrDash(account.Position)</td>
                                         <td>@account.Email</td>
+                                        <td>
+                                            <strong>@(account.AccountStatus != "Active" ? "帳號停用" :
+                                                account.KmAccessStatus == "Active" ? account.KmRole : "未授權")</strong>
+                                            @if (_options.Actor.IsAdmin && account.IdentityUserId != _options.Actor.IdentityUserId)
+                                            {
+                                                <div class="account-row-actions">
+                                                    <button type="button" disabled="@(_kmSaving || !_interactiveReady)"
+                                                            @onclick='() => SetKmAccessAsync(account, true, "User")'>KM User</button>
+                                                    <button type="button" disabled="@(_kmSaving || !_interactiveReady || account.CsitRole == "RdApplicant")"
+                                                            @onclick='() => SetKmAccessAsync(account, true, "Admin")'>KM Admin</button>
+                                                    <button type="button" disabled='@(_kmSaving || !_interactiveReady || account.KmAccessStatus != "Active")'
+                                                            @onclick="() => SetKmAccessAsync(account, false, null)">撤銷</button>
+                                                </div>
+                                            }
+                                        </td>
                                         <td>
                                             <div class="account-role-cell">
                                                 <span>@account.CsitRole</span>
@@ -487,6 +512,7 @@
     private bool _editSaving;
     private bool _passwordResetting;
     private bool _deleting;
+    private bool _kmSaving;
     private bool _interactiveReady;
     private string? _actionMessage;
     private string? _listActionMessage;
@@ -532,6 +558,32 @@
             _editorForm.DataAccessLevel = ProvisionedDataAccessLevel.Editor;
     }
 
+    private async Task SetKmAccessAsync(ManagedAccountListItem account, bool enabled, string? role)
+    {
+        if (_options?.Actor.IsAdmin != true ||
+            account.IdentityUserId == _options.Actor.IdentityUserId || _kmSaving) return;
+        var action = enabled ? $"授予 {role}" : "撤銷";
+        if (!await JS.InvokeAsync<bool>("confirm", $"確認要對 {account.Account} {action} KM 使用資格？"))
+            return;
+        _kmSaving = true;
+        _listActionMessage = null;
+        try
+        {
+            var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            await AccountCreation.SetKmAccessAsync(state.User, account.IdentityUserId, enabled, role);
+            await LoadAccountsAsync();
+            _listActionMessage = $"{account.Account} 的 KM 使用資格已更新。";
+            _listActionWarning = true;
+        }
+        catch (Exception ex) when (ex is SharedIdentityProvisioningException or
+                                   UnauthorizedAccessException or ArgumentException)
+        {
+            _listActionMessage = ex.Message;
+            _listActionWarning = false;
+        }
+        finally { _kmSaving = false; }
+    }
+
     private async Task BeginEditAsync(ManagedAccountListItem account)
     {
         _listActionMessage = null;
@@ -559,7 +611,9 @@
             CsitRole = role,
             DataAccessLevel = role == CsitProvisioningRole.Admin
                 ? ProvisionedDataAccessLevel.Editor : access,
-            AccountStatus = IsActive(account) ? ManagedAccountStatus.Active : ManagedAccountStatus.Disabled,
+            AccountStatus = string.Equals(account.AccountStatus, "Active", StringComparison.Ordinal)
+                ? ManagedAccountStatus.Active : ManagedAccountStatus.Disabled,
+            CsitAccessEnabled = string.Equals(account.SystemAccessStatus, "Active", StringComparison.Ordinal),
             CreatedAt = account.CreatedAt,
             CreatedByAccount = account.CreatedByAccount
         };
@@ -879,7 +933,8 @@
         Email = source.Email,
         Extension = source.Extension,
         CsitRole = source.CsitRole,
-        DataAccessLevel = source.DataAccessLevel
+        DataAccessLevel = source.DataAccessLevel,
+        CsitAccessEnabled = source.CsitAccessEnabled
     };
 
     private async Task LoadAccountsAsync()
@@ -933,9 +988,10 @@
     private static string StatusText(ManagedAccountListItem account)
     {
         if (IsActive(account)) return "啟用";
-        if (string.Equals(account.AccountStatus, "Disabled", StringComparison.Ordinal) ||
-            string.Equals(account.SystemAccessStatus, "Disabled", StringComparison.Ordinal))
-            return "停用";
+        if (string.Equals(account.AccountStatus, "Disabled", StringComparison.Ordinal))
+            return "帳號停用";
+        if (string.Equals(account.SystemAccessStatus, "Disabled", StringComparison.Ordinal))
+            return "CSIT 停用";
         return "待處理";
     }
 

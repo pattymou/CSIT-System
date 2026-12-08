@@ -135,10 +135,11 @@ public static class KmDocumentAccessEvaluator
 
             // TestReport and its derived analyses are strictly restricted to the owning department;
             // approvedGrants.departments, approvedGrants.accounts, Admin, and TeamLeader cannot bypass.
-            if (string.Equals(policy.SourceType, KmAnalysisSourceTypes.TestReport, StringComparison.Ordinal))
+            if (policy.SourceType is KmAnalysisSourceTypes.TestReport or
+                KmAnalysisSourceTypes.VerificationApplicationAttachment)
             {
                 return new(false, KmDocumentAccessDecisionReasons.DenyCrossDepartmentIsolation,
-                    "TestReport access is strictly restricted to its owning department; explicit grants, Admin, and TeamLeader cannot bypass.");
+                    "Case reports and verification attachments are restricted to their owning department.");
             }
 
             if (HasExplicitGrant(policy.ApprovedGrants, normalizedDepartment, normalizedAccount))

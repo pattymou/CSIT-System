@@ -8,7 +8,9 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 
 namespace SIT.DepartmentSystem.Web.Services;
 
-public sealed record SharedIdentitySessionState(string? Account, long SecurityVersion, long AuthorizationVersion);
+public sealed record SharedIdentitySessionState(
+    string? Account, long SecurityVersion, long AuthorizationVersion,
+    string? Department = null, string? CsitRoles = null);
 public sealed record SharedIdentitySessionResult(bool IsCurrent, string Kind);
 
 public sealed class SharedIdentitySessionValidator(HttpClient httpClient, IConfiguration configuration)

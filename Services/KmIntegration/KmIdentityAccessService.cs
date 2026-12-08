@@ -25,7 +25,11 @@ public sealed record SharedIdentitySubjectSnapshot(
     string? CsitRole,
     bool IsAccountActive,
     long? SecurityVersion,
-    long? AuthorizationVersion);
+    long? AuthorizationVersion,
+    bool CsitAccessActive = true,
+    string? KmAccessStatus = null,
+    string? KmRole = null,
+    long? KmAuthorizationVersion = null);
 
 public interface ISharedIdentityAccessLookup
 {
@@ -34,8 +38,7 @@ public interface ISharedIdentityAccessLookup
 
 public sealed class SharedIdentityAccessLookup(
     HttpClient httpClient,
-    IConfiguration configuration,
-    SharedIdentityProvisioningClient? provisioningClient = null) : ISharedIdentityAccessLookup
+    IConfiguration configuration) : ISharedIdentityAccessLookup
 {
     public async Task<SharedIdentitySubjectSnapshot> GetSubjectAsync(
         Guid subject,
@@ -69,7 +72,9 @@ public sealed class SharedIdentityAccessLookup(
                 return new(SharedIdentityLookupOutcome.Unavailable, null, null, null, false, null, null);
             }
             state = await response.Content.ReadFromJsonAsync<SharedIdentitySessionState>(cancellationToken);
-            if (state is null || string.IsNullOrWhiteSpace(state.Account))
+            if (state is null || string.IsNullOrWhiteSpace(state.Account) ||
+                string.IsNullOrWhiteSpace(state.Department) ||
+                string.IsNullOrWhiteSpace(state.CsitRoles))
             {
                 return new(SharedIdentityLookupOutcome.Unavailable, null, null, null, false, null, null);
             }
@@ -80,38 +85,12 @@ public sealed class SharedIdentityAccessLookup(
             return new(SharedIdentityLookupOutcome.Unavailable, null, null, null, false, null, null);
         }
 
-        string? department = null;
-        string? csitRole = null;
-        var isAccountActive = true;
-        if (provisioningClient is not null &&
-            !string.IsNullOrWhiteSpace(configuration["SharedIdentity:ProvisioningClientId"]) &&
-            !string.IsNullOrWhiteSpace(configuration["SharedIdentity:ProvisioningClientSecret"]))
-        {
-            try
-            {
-                var accounts = await provisioningClient.ListAccountsAsync(cancellationToken);
-                var match = accounts.SingleOrDefault(x => x.IdentityUserId == subject);
-                if (match is not null)
-                {
-                    department = match.Department?.Trim();
-                    csitRole = match.CsitRole?.Trim();
-                    isAccountActive =
-                        string.Equals(match.AccountStatus, "Active", StringComparison.OrdinalIgnoreCase) &&
-                        string.Equals(match.SystemAccessStatus, "Active", StringComparison.OrdinalIgnoreCase);
-                }
-            }
-            catch (SharedIdentityProvisioningException)
-            {
-                // Fall back to CSIT local binding only for non-secret attributes; session-status already succeeded.
-            }
-        }
-
         return new(
-            isAccountActive ? SharedIdentityLookupOutcome.Active : SharedIdentityLookupOutcome.InactiveOrNotFound,
+            SharedIdentityLookupOutcome.Active,
             state.Account.Trim().ToLowerInvariant(),
-            department,
-            csitRole,
-            isAccountActive,
+            state.Department.Trim(),
+            state.CsitRoles.Trim(),
+            true,
             state.SecurityVersion,
             state.AuthorizationVersion);
     }
@@ -120,7 +99,8 @@ public sealed class SharedIdentityAccessLookup(
 public sealed class KmIdentityAccessService(
     IDbContextFactory<AppDbContext> dbFactory,
     ISharedIdentityAccessLookup identityLookup,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    IKmAuthorityAccessLookup? kmAuthority = null)
 {
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
@@ -130,7 +110,23 @@ public sealed class KmIdentityAccessService(
     {
         if (subject == Guid.Empty) return null;
 
-        var live = await identityLookup.GetSubjectAsync(subject, cancellationToken);
+        SharedIdentitySubjectSnapshot live;
+        var km = kmAuthority is null ? null : await kmAuthority.GetAsync(subject, cancellationToken);
+        if (km?.Outcome == KmAuthorityLookupOutcome.Unavailable)
+            throw new KmIdentityAuthorityUnavailableException("KM identity authority is unavailable.");
+        if (km?.Status is { KmAccessStatus: not null } status &&
+            !string.Equals(status.KmAccessStatus, "NotConfigured", StringComparison.Ordinal))
+        {
+            live = new SharedIdentitySubjectSnapshot(
+                status.IsActive ? SharedIdentityLookupOutcome.Active : SharedIdentityLookupOutcome.InactiveOrNotFound,
+                status.Account, status.Department,
+                status.CsitAccessActive ? status.CsitRoles : status.IdentityCategory,
+                status.IsActive, status.SecurityVersion,
+                status.CsitAccessActive ? status.CsitAuthorizationVersion : status.KmAuthorizationVersion,
+                status.CsitAccessActive, status.KmAccessStatus, status.KmRole,
+                status.KmAuthorizationVersion);
+        }
+        else live = await identityLookup.GetSubjectAsync(subject, cancellationToken);
         if (live.Outcome == SharedIdentityLookupOutcome.Unavailable)
         {
             throw new KmIdentityAuthorityUnavailableException(
@@ -144,13 +140,13 @@ public sealed class KmIdentityAccessService(
 
         if (live.Outcome == SharedIdentityLookupOutcome.InactiveOrNotFound)
         {
-            if (localUser is null) return null;
+            if (localUser is null && string.IsNullOrWhiteSpace(live.Account)) return null;
             return new KmIdentityAccessStatusResponse(
                 KmDocumentAccessPolicySchema.CurrentVersion,
                 "CSIT",
                 subject,
-                localUser.Account.Trim().ToLowerInvariant(),
-                KmDocumentAccessEvaluator.NormalizeDepartment(localUser.Department),
+                (live.Account ?? localUser!.Account).Trim().ToLowerInvariant(),
+                KmDocumentAccessEvaluator.NormalizeDepartment(live.Department ?? localUser?.Department),
                 AccessScope: null,
                 IsCsitInternal: false,
                 IsAdmin: false,
@@ -159,20 +155,22 @@ public sealed class KmIdentityAccessService(
                 SecurityVersion: live.SecurityVersion,
                 AuthorizationVersion: live.AuthorizationVersion,
                 CheckedAtUtc: now,
-                KmIdentityAccessEnforcementRules.Default);
+                KmIdentityAccessEnforcementRules.Default,
+                live.KmAccessStatus, live.KmRole, live.KmAuthorizationVersion,
+                live.CsitAccessActive);
         }
 
-        var account = (live.Account ?? localUser?.Account)?.Trim().ToLowerInvariant();
+        var account = live.Account?.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(account)) return null;
 
-        var department = KmDocumentAccessEvaluator.NormalizeDepartment(live.Department)
-            ?? KmDocumentAccessEvaluator.NormalizeDepartment(localUser?.Department);
+        var department = KmDocumentAccessEvaluator.NormalizeDepartment(live.Department);
 
-        var (accessScope, isAdmin) = ResolveRoleScope(live.CsitRole, department, localUser?.IsAdmin == true);
+        var (accessScope, isAdmin) = ResolveRoleScope(live.CsitRole);
+        isAdmin &= live.CsitAccessActive;
         var isCsitInternal = string.Equals(accessScope, SystemAuthorization.AccessScopes.CsitStaff,
             StringComparison.Ordinal);
 
-        var isTeamLeader = await (
+        var isTeamLeader = live.CsitAccessActive && await (
             from routing in db.TeamRoutings.AsNoTracking()
             join team in db.SystemOptions.AsNoTracking()
                 on routing.TeamOptionId equals team.Id
@@ -195,13 +193,12 @@ public sealed class KmIdentityAccessService(
             live.SecurityVersion,
             live.AuthorizationVersion,
             now,
-            KmIdentityAccessEnforcementRules.Default);
+            KmIdentityAccessEnforcementRules.Default,
+            live.KmAccessStatus, live.KmRole, live.KmAuthorizationVersion,
+            live.CsitAccessActive);
     }
 
-    private static (string? AccessScope, bool IsAdmin) ResolveRoleScope(
-        string? csitRole,
-        string? department,
-        bool localLegacyAdmin)
+    private static (string? AccessScope, bool IsAdmin) ResolveRoleScope(string? csitRole)
     {
         if (!string.IsNullOrWhiteSpace(csitRole))
         {
@@ -217,13 +214,6 @@ public sealed class KmIdentityAccessService(
             return (null, false);
         }
 
-        // Fallback when provisioning role lookup is not configured:
-        // Recognize DA40 family / explicit CSIT department as CsitStaff; external departments as RdApplicant.
-        if (string.IsNullOrWhiteSpace(department)) return (null, false);
-        var isCsit = DepartmentFamilyMatcher.IsDa40Family(department) ||
-            string.Equals(department, KmDocumentAccessPolicySchema.CsitInternalDepartment,
-                StringComparison.OrdinalIgnoreCase);
-        return (isCsit ? SystemAuthorization.AccessScopes.CsitStaff : SystemAuthorization.AccessScopes.RdApplicant,
-            isCsit && localLegacyAdmin);
+        return (null, false);
     }
 }

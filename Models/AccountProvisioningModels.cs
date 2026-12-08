@@ -8,6 +8,7 @@ public enum ManagedAccountStatus { Active, Disabled }
 
 public sealed class CreateInternalAccountForm
 {
+    public bool CsitAccessEnabled { get; set; } = true;
     [Required, StringLength(50)] public string EmployeeNo { get; set; } = string.Empty;
     [Required, StringLength(100)] public string Account { get; set; } = string.Empty;
     [Required, StringLength(200)] public string DisplayName { get; set; } = string.Empty;
@@ -43,7 +44,8 @@ public sealed record InternalAccountProvisioningRequest(
     ProvisionedDataAccessLevel DataAccessLevel,
     Guid CreatedByIdentityUserId,
     Guid CorrelationId,
-    string IdempotencyKey);
+    string IdempotencyKey,
+    bool CsitAccessEnabled = true);
 
 public sealed record InternalAccountProvisioningResult(
     Guid IdentityUserId,
@@ -75,7 +77,10 @@ public sealed record SharedIdentityAccountListItem(
     DateTimeOffset CreatedAt,
     Guid? CreatedByIdentityUserId,
     string? CreatedByAccount,
-    bool CanReissueTemporaryPassword = false);
+    bool CanReissueTemporaryPassword = false,
+    string KmAccessStatus = "NotConfigured",
+    string? KmRole = null,
+    long? KmAuthorizationVersion = null);
 
 public sealed record ManagedAccountListItem(
     Guid IdentityUserId,
@@ -95,10 +100,21 @@ public sealed record ManagedAccountListItem(
     Guid? CreatedByIdentityUserId,
     string? CreatedByAccount,
     bool IsTeamLeader,
-    bool CanReissueTemporaryPassword = false);
+    bool CanReissueTemporaryPassword = false,
+    string KmAccessStatus = "NotConfigured",
+    string? KmRole = null,
+    long? KmAuthorizationVersion = null);
+
+public sealed record KmAccessManagementRequest(
+    bool Enabled, string? Role, Guid ActorIdentityUserId, Guid CorrelationId);
+
+public sealed record KmAccessManagementResult(
+    Guid IdentityUserId, bool Enabled, string? Role,
+    long SecurityVersion, long AuthorizationVersion, Guid CorrelationId);
 
 public sealed class EditInternalAccountForm
 {
+    public bool CsitAccessEnabled { get; set; } = true;
     public Guid IdentityUserId { get; set; }
     [Required, StringLength(100)] public string Account { get; set; } = string.Empty;
     [Required, StringLength(50)] public string EmployeeNo { get; set; } = string.Empty;
@@ -129,7 +145,8 @@ public sealed record InternalAccountManagementRequest(
     ProvisionedDataAccessLevel DataAccessLevel,
     ManagedAccountStatus AccountStatus,
     Guid ActorIdentityUserId,
-    Guid CorrelationId);
+    Guid CorrelationId,
+    bool CsitAccessEnabled = true);
 
 public sealed record InternalAccountManagementResult(
     Guid IdentityUserId,

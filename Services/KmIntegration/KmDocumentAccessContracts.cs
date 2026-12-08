@@ -225,7 +225,11 @@ public sealed record KmIdentityAccessStatusResponse(
     long? SecurityVersion,
     long? AuthorizationVersion,
     DateTimeOffset CheckedAtUtc,
-    KmIdentityAccessEnforcementRules EnforcementRules);
+    KmIdentityAccessEnforcementRules EnforcementRules,
+    string? KmAccessStatus = null,
+    string? KmRole = null,
+    long? KmAuthorizationVersion = null,
+    bool CsitAccessActive = true);
 
 public sealed record KmIdentityAccessSubject(
     Guid Subject,

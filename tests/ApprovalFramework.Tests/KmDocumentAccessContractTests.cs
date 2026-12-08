@@ -162,6 +162,26 @@ public sealed class KmDocumentAccessContractTests
     }
 
     [Fact]
+    public async Task VerificationAttachment_ForgedCrossDepartmentGrantStillDeniesRdBAndAdmin()
+    {
+        var factory = new Factory();
+        var report = await SeedTestReportAsync(factory, "RD-A",
+            "SYNTH-KM-ISO-attachment-boundary.pdf", approvalBypassed: true);
+        var baseline = (await new KmDocumentAccessPolicyService(factory).ResolveAsync(
+            report.DocumentId, 1, KmAnalysisSourceTypes.TestReport))!.Policy;
+        var forged = baseline with
+        {
+            SourceType = KmAnalysisSourceTypes.VerificationApplicationAttachment,
+            ApprovedGrants = new KmDocumentApprovedGrants(false, ["RD-B"], ["synth_rdb_eng"])
+        };
+        Assert.True(KmDocumentAccessEvaluator.Evaluate(RdAUser, forged).Allowed);
+        Assert.Equal(KmDocumentAccessDecisionReasons.DenyCrossDepartmentIsolation,
+            KmDocumentAccessEvaluator.Evaluate(RdBUser, forged).ReasonCode);
+        Assert.Equal(KmDocumentAccessDecisionReasons.DenyCrossDepartmentIsolation,
+            KmDocumentAccessEvaluator.Evaluate(CsitAdminLeaderUser, forged).ReasonCode);
+    }
+
+    [Fact]
     public async Task TestReport_WithMissingDepartment_FailsClosedAsUnclassified()
     {
         var factory = new Factory();
