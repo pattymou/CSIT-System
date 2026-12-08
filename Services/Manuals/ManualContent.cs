@@ -141,7 +141,7 @@ public static class ManualContent
                 [("正式檔案可下載但 KM 失敗", "保留原檔，至寫入佇列看錯誤與重試資訊。"), ("看不到重新分析", "確認是寫入佇列、工作符合條件，且帳號同時具有 Admin 與資料寫入權限。")]),
 
             new("/administration/accounts", "建立及維護共用帳號，分別設定 CSIT 與 KM 使用資格。", "具管理及帳號寫入權限者；KM 使用資格只限 Admin 管理，且不得修改自己的 KM 資格。",
-                [new("建立帳號", "從「Administration」選「帳號管理」，填基本資料、身分類別與 CSIT 使用資格後建立。若只供 KM 使用，Admin 可取消 CSIT 使用資格，建立後再於帳號清單授予 KM User 或 KM Admin。"),
+                [new("建立帳號", "從「Administration」選「帳號管理」，填基本資料、身分類別與 CSIT 使用資格後建立。若只供 KM 使用，Admin 可取消 CSIT 使用資格，建立後再於帳號清單授予 KM User 或 KM Admin。", "internal/account-create.png"),
                  new("管理 KM 資格", "在帳號清單找到使用者，核對部門與身分類別，按 KM User、KM Admin 或撤銷，確認對話框後再檢查清單狀態。"),
                  new("維護與重設", "在帳號清單找使用者，確認身分後使用編輯、重設密碼或刪除；敏感結果只在授權頁面查看。")],
                 ["CSIT 使用資格：決定能否登入 CSIT 業務功能；取消後仍保留身分類別供 KM 判斷內部或 RD。", "KM User／KM Admin：獨立 KM 資格與角色；CSIT Admin 不會因此自動成為 KM Admin。", "帳號狀態：停用整個共用身分；與單獨撤銷某系統資格不同。"],
