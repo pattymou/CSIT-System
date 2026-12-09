@@ -49,6 +49,7 @@ public sealed class KmEquipmentLiveStatusController(
             KmAuthorityLookupOutcome.Unavailable => StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new { error = "authority_unavailable", status = "unable_to_confirm" }),
             _ when equipment is null => NotFound(new { error = "equipment_not_found" }),
+            _ when equipment is KmEquipmentLiveStatusInternal internalStatus => Ok(internalStatus),
             _ => Ok(equipment)
         };
     }

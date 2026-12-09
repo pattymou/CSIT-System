@@ -37,7 +37,9 @@ CSIT 目前無獨立認證案件／認證報告來源模型及穩定 ID、版本
 
 `GET https://csit-dev-da40.duckdns.org:7444/api/integrations/km/v2/equipment/{equipmentId}/live-status?subject={identityGuid}` 使用原 KM M2M bearer、audience `csit.integration.dev`、scope `csit.document.read`。CSIT 再向 Shared Identity 驗證該 subject 有顯式啟用的 KM 資格、有效分類與部門、60 秒內權威查詢時間；沒有中央資格者不得使用此 API。KM 必須以自己當前已驗證的 Session subject 呼叫，不得代用其他使用者。
 
-200 僅回 `equipmentId`, `equipmentName`, `model`, `isInUse`, `custodian`, `checkedAtUtc`。`isInUse` 只由權威 `Borrowed` 預約狀態判定；未來或已核准但未借出的預約不算使用中，逾期未歸還仍算使用中。保管人取現行設備保管人資料。查無設備 404，無 KM 資格 403，身分／預約／保管人權威不可確認 503 `unable_to_confirm`，M2M 無效 401／403。回應不含目前使用者、預約人、預約詳情、歷史、維修、校正或其他完整設備 DTO 欄位。
+200 的共同六欄為 `equipmentId`, `equipmentName`, `model`, `isInUse`, `custodian`, `checkedAtUtc`。Shared Identity 權威 `identityCategory=CsitStaff` 的內部人員另取得 `borrowedUntilUtc`，值為目前 `Borrowed` 紀錄既有 `EndTime` 的 ISO 8601 UTC 時間，例如 `2026-12-10T04:00:00+00:00`（台灣時間 2026-12-10 12:00）。沒有借出紀錄、借出紀錄互相矛盾或結束時間無法確認時，此欄為 `null`。`identityCategory=RdApplicant` 的外部 RD 回應維持共同六欄，完全不含 `borrowedUntilUtc`；不依帳號名稱、Email 或 KM 角色推定內部身分。
+
+`isInUse` 只由權威 `Borrowed` 預約狀態判定；未來或已核准但未借出的預約不算使用中，已歸還不算使用中，逾期未歸還仍算使用中。結束時間不從其他未來預約推定。保管人取現行設備保管人資料。查無設備 404，無 KM 資格 403，身分／預約／保管人權威不可確認 503 `unable_to_confirm`，M2M 無效 401／403。回應不含目前使用者、預約人、預約詳情、歷史、維修、校正或其他完整設備 DTO 欄位。
 
 ### 設備名稱／型號搜尋
 

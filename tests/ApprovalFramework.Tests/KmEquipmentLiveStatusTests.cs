@@ -15,7 +15,7 @@ public sealed class KmEquipmentLiveStatusTests
     private readonly Guid subject = Guid.NewGuid();
 
     [Fact]
-    public async Task ApprovedFutureReservationIsNotCurrentUse_BorrowedIs_AndResponseHasOnlyApprovedFields()
+    public async Task BorrowedEndTimeIsOnlyReturnedToCsitStaff_AndOtherStatesStayUnused()
     {
         var factory = new Factory();
         var now = DateTime.UtcNow;
@@ -49,15 +49,18 @@ public sealed class KmEquipmentLiveStatusTests
             await db.SaveChangesAsync();
         }
 
-        var service = new KmEquipmentLiveStatusService(factory, new StubAuthority(subject, true));
+        var staffAuthority = new StubAuthority(subject, true, "CsitStaff");
+        var service = new KmEquipmentLiveStatusService(factory, staffAuthority);
         var (_, approved) = await service.GetAsync(subject, "EQ-001", CancellationToken.None);
-        Assert.NotNull(approved);
+        var approvedInternal = Assert.IsType<KmEquipmentLiveStatusInternal>(approved);
         Assert.False(approved.IsInUse);
-        var fields = JsonSerializer.SerializeToElement(approved).EnumerateObject()
+        Assert.Null(approvedInternal.BorrowedUntilUtc);
+        var fields = JsonSerializer.SerializeToElement((object)approved).EnumerateObject()
             .Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
         Assert.True(fields.SetEquals(new[]
         {
-            "EquipmentId", "EquipmentName", "Model", "IsInUse", "Custodian", "CheckedAtUtc"
+            "EquipmentId", "EquipmentName", "Model", "IsInUse", "Custodian", "CheckedAtUtc",
+            "BorrowedUntilUtc"
         }));
 
         await using (var db = factory.CreateDbContext())
@@ -68,6 +71,51 @@ public sealed class KmEquipmentLiveStatusTests
         }
         var (_, borrowed) = await service.GetAsync(subject, "EQ-001", CancellationToken.None);
         Assert.True(borrowed!.IsInUse);
+        Assert.Equal(new DateTimeOffset(now.AddDays(2)),
+            Assert.IsType<KmEquipmentLiveStatusInternal>(borrowed).BorrowedUntilUtc);
+
+        var rdAuthority = new StubAuthority(subject, true, "RdApplicant");
+        var rdController = NewController(factory, rdAuthority);
+        var rdResponse = Assert.IsType<OkObjectResult>(await rdController.Get("EQ-001", subject,
+            CancellationToken.None));
+        var rdFields = JsonSerializer.SerializeToElement(rdResponse.Value!).EnumerateObject()
+            .Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+        Assert.True(rdFields.SetEquals(new[]
+        {
+            "EquipmentId", "EquipmentName", "Model", "IsInUse", "Custodian", "CheckedAtUtc"
+        }));
+
+        await using (var db = factory.CreateDbContext())
+        {
+            var reservation = await db.Reservations.SingleAsync();
+            reservation.StartTime = now.AddDays(-2);
+            reservation.EndTime = now.AddDays(-1);
+            await db.SaveChangesAsync();
+        }
+        var (_, overdue) = await service.GetAsync(subject, "EQ-001", CancellationToken.None);
+        Assert.True(overdue!.IsInUse);
+        Assert.Equal(new DateTimeOffset(now.AddDays(-1)),
+            Assert.IsType<KmEquipmentLiveStatusInternal>(overdue).BorrowedUntilUtc);
+
+        await using (var db = factory.CreateDbContext())
+        {
+            var reservation = await db.Reservations.SingleAsync();
+            reservation.EndTime = reservation.StartTime;
+            await db.SaveChangesAsync();
+        }
+        var (_, unknownEnd) = await service.GetAsync(subject, "EQ-001", CancellationToken.None);
+        Assert.True(unknownEnd!.IsInUse);
+        Assert.Null(Assert.IsType<KmEquipmentLiveStatusInternal>(unknownEnd).BorrowedUntilUtc);
+
+        await using (var db = factory.CreateDbContext())
+        {
+            var reservation = await db.Reservations.SingleAsync();
+            reservation.Return("keeper", now);
+            await db.SaveChangesAsync();
+        }
+        var (_, returned) = await service.GetAsync(subject, "EQ-001", CancellationToken.None);
+        Assert.False(returned!.IsInUse);
+        Assert.Null(Assert.IsType<KmEquipmentLiveStatusInternal>(returned).BorrowedUntilUtc);
     }
 
     [Fact]
@@ -76,19 +124,29 @@ public sealed class KmEquipmentLiveStatusTests
         var factory = new Factory();
         foreach (var outcome in new[] { KmAuthorityLookupOutcome.Denied, KmAuthorityLookupOutcome.Unavailable })
         {
-            var service = new KmEquipmentLiveStatusService(factory, new StubAuthority(subject, false, outcome));
+            var service = new KmEquipmentLiveStatusService(factory,
+                new StubAuthority(subject, false, outcome: outcome));
             var result = await service.GetAsync(subject, "EQ-001", CancellationToken.None);
             Assert.Equal(outcome, result.Outcome);
             Assert.Null(result.Equipment);
         }
     }
 
-    private sealed class StubAuthority(Guid expected, bool active,
+    private static KmEquipmentLiveStatusController NewController(Factory factory,
+        IKmAuthorityAccessLookup authority) => new(
+        new KmEquipmentLiveStatusService(factory, authority),
+        new KmEquipmentSearchService(factory, authority))
+    {
+        ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+    };
+
+    private sealed class StubAuthority(Guid expected, bool active, string category = "CsitStaff",
         KmAuthorityLookupOutcome outcome = KmAuthorityLookupOutcome.Active) : IKmAuthorityAccessLookup
     {
         public Task<KmAuthorityLookup> GetAsync(Guid subject, CancellationToken cancellationToken) =>
             Task.FromResult(new KmAuthorityLookup(active && subject == expected
-                ? KmAuthorityLookupOutcome.Active : outcome, null));
+                ? KmAuthorityLookupOutcome.Active : outcome,
+                new KmAuthorityAccessStatus(expected, true, category, "DEV", 1, 1)));
     }
 
     private sealed class Factory : IDbContextFactory<AppDbContext>

@@ -9,9 +9,15 @@ using SIT.DepartmentSystem.Web.Entities;
 
 namespace SIT.DepartmentSystem.Web.Services.KmIntegration;
 
-public sealed record KmEquipmentLiveStatus(
+public record KmEquipmentLiveStatus(
     string EquipmentId, string EquipmentName, string? Model,
     bool IsInUse, string Custodian, DateTimeOffset CheckedAtUtc);
+
+public sealed record KmEquipmentLiveStatusInternal(
+    string EquipmentId, string EquipmentName, string? Model,
+    bool IsInUse, string Custodian, DateTimeOffset CheckedAtUtc,
+    DateTimeOffset? BorrowedUntilUtc)
+    : KmEquipmentLiveStatus(EquipmentId, EquipmentName, Model, IsInUse, Custodian, CheckedAtUtc);
 
 public sealed record KmEquipmentSearchItem(
     string EquipmentId, string EquipmentName, string? Model, DateTimeOffset CheckedAtUtc);
@@ -96,6 +102,9 @@ public sealed class KmEquipmentLiveStatusService(
         var identity = await authority.GetAsync(subject, cancellationToken);
         if (identity.Outcome != KmAuthorityLookupOutcome.Active)
             return (identity.Outcome, null);
+        var identityCategory = identity.Status?.IdentityCategory;
+        if (identityCategory is not ("CsitStaff" or "RdApplicant"))
+            return (KmAuthorityLookupOutcome.Unavailable, null);
 
         try
         {
@@ -115,12 +124,31 @@ public sealed class KmEquipmentLiveStatusService(
             if (string.IsNullOrWhiteSpace(custodian))
                 return (KmAuthorityLookupOutcome.Unavailable, null);
 
-            var isInUse = await db.ReservationItems.AsNoTracking().AnyAsync(x =>
-                x.ApparatusId == equipment.Id && x.Reservation.Status == ReservationStatus.Borrowed,
-                cancellationToken);
+            if (identityCategory == "RdApplicant")
+            {
+                var isInUse = await db.ReservationItems.AsNoTracking().AnyAsync(x =>
+                    x.ApparatusId == equipment.Id && x.Reservation.Status == ReservationStatus.Borrowed,
+                    cancellationToken);
+                return (KmAuthorityLookupOutcome.Active,
+                    new KmEquipmentLiveStatus(equipment.Id, equipment.Name, equipment.Model,
+                        isInUse, custodian, time.GetUtcNow()));
+            }
+
+            // A borrowed record remains current until returned, including after its planned end.
+            // If more than one borrowed record exists, no single end time is authoritative.
+            var borrowed = await db.ReservationItems.AsNoTracking()
+                .Where(x => x.ApparatusId == equipment.Id &&
+                    x.Reservation.Status == ReservationStatus.Borrowed)
+                .Select(x => new { x.Reservation.StartTime, x.Reservation.EndTime })
+                .Take(2).ToListAsync(cancellationToken);
+            DateTimeOffset? borrowedUntilUtc = borrowed.Count == 1 &&
+                borrowed[0].EndTime.Kind == DateTimeKind.Utc &&
+                borrowed[0].EndTime > borrowed[0].StartTime
+                ? new DateTimeOffset(borrowed[0].EndTime)
+                : null;
             return (KmAuthorityLookupOutcome.Active,
-                new KmEquipmentLiveStatus(equipment.Id, equipment.Name, equipment.Model,
-                    isInUse, custodian, time.GetUtcNow()));
+                new KmEquipmentLiveStatusInternal(equipment.Id, equipment.Name, equipment.Model,
+                    borrowed.Count != 0, custodian, time.GetUtcNow(), borrowedUntilUtc));
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
