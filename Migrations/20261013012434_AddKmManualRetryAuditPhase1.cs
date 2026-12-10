@@ -41,10 +41,17 @@ namespace SIT.DepartmentSystem.Web.Migrations
                 table: "km_integration_manual_retry_audits",
                 columns: new[] { "outbox_id", "requested_at" });
 
-            migrationBuilder.Sql("GRANT SELECT, INSERT ON TABLE km_integration_manual_retry_audits TO csit_runtime_dev;");
-            // Existing DEV default privileges may grant all DML to the runtime role.
-            // Keep this append-only audit table writable only through INSERT.
-            migrationBuilder.Sql("REVOKE UPDATE, DELETE ON TABLE km_integration_manual_retry_audits FROM csit_runtime_dev;");
+            // DEV has a dedicated runtime role. Production uses a separate DBA-approved
+            // role and must not be forced to create or reuse the DEV principal.
+            migrationBuilder.Sql("""
+                DO $grant$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'csit_runtime_dev') THEN
+                        GRANT SELECT, INSERT ON TABLE km_integration_manual_retry_audits TO csit_runtime_dev;
+                        REVOKE UPDATE, DELETE ON TABLE km_integration_manual_retry_audits FROM csit_runtime_dev;
+                    END IF;
+                END $grant$;
+                """);
         }
 
         /// <inheritdoc />
