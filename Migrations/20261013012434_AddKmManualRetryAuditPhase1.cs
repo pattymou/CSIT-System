@@ -46,7 +46,8 @@ namespace SIT.DepartmentSystem.Web.Migrations
             migrationBuilder.Sql("""
                 DO $grant$
                 BEGIN
-                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'csit_runtime_dev') THEN
+                    IF current_database() = 'sit_department_system_dev'
+                       AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'csit_runtime_dev') THEN
                         GRANT SELECT, INSERT ON TABLE km_integration_manual_retry_audits TO csit_runtime_dev;
                         REVOKE UPDATE, DELETE ON TABLE km_integration_manual_retry_audits FROM csit_runtime_dev;
                     END IF;

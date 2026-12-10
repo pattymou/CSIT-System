@@ -93,7 +93,8 @@ namespace SIT.DepartmentSystem.Web.Migrations
             migrationBuilder.Sql("""
                 DO $$
                 BEGIN
-                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'csit_runtime_dev') THEN
+                    IF current_database() = 'sit_department_system_dev'
+                       AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'csit_runtime_dev') THEN
                         GRANT SELECT, INSERT, UPDATE ON TABLE equipment_file_deletion_jobs TO csit_runtime_dev;
                         REVOKE DELETE ON TABLE equipment_file_deletion_jobs FROM csit_runtime_dev;
                         GRANT SELECT, INSERT ON TABLE equipment_file_deletion_callbacks TO csit_runtime_dev;
