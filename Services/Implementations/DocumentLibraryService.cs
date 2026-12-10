@@ -1051,7 +1051,7 @@ public sealed class DocumentLibraryService(
             _ when job?.ArchiveStatus == DocumentArchiveStatuses.Failed => "NAS 寫入失敗",
             DocumentProcessingStatuses.Pending when !string.IsNullOrWhiteSpace(job.LastError) => "KM 派送失敗／待重試",
             DocumentProcessingStatuses.Pending when job.ArchiveStatus == DocumentArchiveStatuses.Completed =>
-                configuredKm.Enabled ? "正式入庫完成／待 KM 處理" : "正式入庫完成／KM 尚未啟用",
+                configuredKm.Enabled ? "正式入庫完成／待 KM 處理" : "正式入庫完成／等待 KM 服務啟用",
             DocumentProcessingStatuses.Accepted => "KM 已接受／等待處理",
             DocumentProcessingStatuses.Processing => "KM 處理中",
             DocumentProcessingStatuses.Completed when job.ArchiveStatus == DocumentArchiveStatuses.Completed =>

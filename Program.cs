@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Authorization;
@@ -19,6 +20,15 @@ using System.Security.Cryptography.X509Certificates;
 using SIT.DepartmentSystem.Web.Services.LoadTesting;
 
 var builder = WebApplication.CreateBuilder(args);
+if (builder.Environment.IsProduction())
+{
+    var privateConfiguration = Environment.GetEnvironmentVariable("CSIT_PROD_CONFIG_FILE");
+    if (!string.Equals(privateConfiguration,
+            @"C:\ProgramData\CSIT-PROD\config\production.json", StringComparison.OrdinalIgnoreCase) ||
+        !File.Exists(privateConfiguration))
+        throw new InvalidOperationException("The private CSIT Production configuration is unavailable.");
+    builder.Configuration.AddJsonFile(privateConfiguration, optional: false, reloadOnChange: false);
+}
 var verifyKmM2MToken = args.Contains("--verify-km-m2m-token", StringComparer.Ordinal);
 var dispatchKmOutboxEvent = args.Contains("--dispatch-km-outbox-event", StringComparer.Ordinal);
 var requeueKmOutboxEvent = args.Contains("--requeue-km-outbox-event", StringComparer.Ordinal);
@@ -92,7 +102,8 @@ builder.Logging.AddFilter("Microsoft.AspNetCore.Authentication.OpenIdConnect", L
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
 builder.Logging.AddFilter("System.Net.Http.HttpClient.SharedIdentitySessionValidator", LogLevel.None);
-if (builder.Environment.IsDevelopment())
+if (builder.Environment.IsDevelopment() || builder.Environment.IsProduction() &&
+    string.Equals(builder.Configuration["AuthenticationMode"], "Oidc", StringComparison.Ordinal))
 {
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
@@ -102,7 +113,8 @@ if (builder.Environment.IsDevelopment())
         options.KnownProxies.Clear();
         options.KnownProxies.Add(IPAddress.Loopback);
         options.KnownProxies.Add(IPAddress.IPv6Loopback);
-        options.AllowedHosts.Add(DevKmServiceIngress.Hostname);
+        options.AllowedHosts.Add(builder.Environment.IsProduction()
+            ? "csit-prod.duckdns.org" : DevKmServiceIngress.Hostname);
     });
 }
 
@@ -122,8 +134,21 @@ var authenticationMode = builder.Configuration["AuthenticationMode"] ?? "Legacy"
 if (authenticationMode is not ("Legacy" or "Oidc"))
     throw new InvalidOperationException("AuthenticationMode must be Legacy or Oidc.");
 var useSharedIdentity = authenticationMode == "Oidc";
-if (useSharedIdentity && !builder.Environment.IsDevelopment())
-    throw new InvalidOperationException("Shared Identity P0 is enabled only in Development.");
+if (builder.Environment.IsProduction() && !useSharedIdentity)
+    throw new InvalidOperationException("The candidate CSIT Production release requires OIDC.");
+if (useSharedIdentity && !builder.Environment.IsDevelopment() && !builder.Environment.IsProduction())
+    throw new InvalidOperationException("Shared Identity OIDC requires Development or Production.");
+if (useSharedIdentity && builder.Environment.IsProduction())
+{
+    builder.WebHost.UseUrls("http://127.0.0.1:5010");
+    ProductionIdentityConfiguration.Validate(builder.Configuration);
+    ProductionIdentityConfiguration.ValidateStateDirectories(builder.Configuration);
+    builder.Services.AddDataProtection()
+        .SetApplicationName("CSIT.Production.Oidc")
+        .PersistKeysToFileSystem(new DirectoryInfo(
+            builder.Configuration["Production:DataProtectionKeysDirectory"]!))
+        .ProtectKeysWithDpapi(protectToLocalMachine: true);
+}
 
 var authentication = builder.Services
     .AddAuthentication(loadTestMode
@@ -134,7 +159,9 @@ var authentication = builder.Services
         options.LoginPath = "/signin";
         options.LogoutPath = "/auth/logout";
         options.AccessDeniedPath = useSharedIdentity ? "/access-denied" : "/signin";
-        options.Cookie.Name = useSharedIdentity ? "CSIT.Dev.Oidc" : "CSIT.Legacy";
+        options.Cookie.Name = useSharedIdentity
+            ? builder.Environment.IsProduction() ? "CSIT.Prod.Oidc" : "CSIT.Dev.Oidc"
+            : "CSIT.Legacy";
         options.Cookie.HttpOnly = true;
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
         options.Cookie.SameSite = SameSiteMode.Lax;
@@ -150,11 +177,12 @@ if (useSharedIdentity)
     var serviceAuthority = builder.Configuration["SharedIdentity:Authority"];
     if (!Uri.TryCreate(serviceAuthority, UriKind.Absolute, out var serviceIssuer) ||
         serviceIssuer.Scheme != Uri.UriSchemeHttps)
-        throw new InvalidOperationException("Shared Identity DEV service authority is incomplete.");
+        throw new InvalidOperationException("Shared Identity service authority is incomplete.");
     builder.Services.AddOpenIddict().AddValidation(options =>
     {
         options.SetIssuer(serviceIssuer);
-        options.AddAudiences(KmIntegrationAuthorization.Audience);
+        options.AddAudiences(builder.Configuration["KmIntegrationAuth:Audience"] ??
+            KmIntegrationAuthorization.Audience);
         options.UseSystemNetHttp();
         options.UseAspNetCore();
     });
@@ -172,7 +200,7 @@ if (useSharedIdentity)
     if (string.IsNullOrWhiteSpace(authority) || !Uri.TryCreate(authority, UriKind.Absolute, out var authorityUri) ||
         authorityUri.Scheme != Uri.UriSchemeHttps || string.IsNullOrWhiteSpace(clientId) ||
         string.IsNullOrWhiteSpace(clientSecret))
-        throw new InvalidOperationException("Shared Identity DEV configuration is incomplete.");
+        throw new InvalidOperationException("Shared Identity configuration is incomplete.");
     builder.Services.AddScoped<SharedIdentityClaimsAdapter>();
     builder.Services.AddScoped<SharedIdentityCookieEvents>();
     builder.Services.AddSingleton<CsitOidcSessionStore>();
@@ -496,6 +524,8 @@ if (loadTestMode)
     await LoadTestSafety.ValidateDatabaseAsync(app.Services, app.Configuration);
 if (verifyKmM2MToken)
 {
+    if (!app.Environment.IsDevelopment())
+        throw new InvalidOperationException("The KM verification command is DEV only.");
     var exitCode = await DevKmM2MTokenVerification.RunAsync(app.Services, Console.Out,
         CancellationToken.None);
     await app.DisposeAsync();
@@ -504,6 +534,8 @@ if (verifyKmM2MToken)
 }
 if (dispatchKmOutboxEvent)
 {
+    if (!app.Environment.IsDevelopment())
+        throw new InvalidOperationException("The controlled KM dispatch command is DEV only.");
     var exitCode = await DevKmOutboxDispatch.RunAsync(app.Services, Console.Out,
         requestedOutboxId, requestedEventId, CancellationToken.None);
     await app.DisposeAsync();
@@ -512,6 +544,8 @@ if (dispatchKmOutboxEvent)
 }
 if (requeueKmOutboxEvent)
 {
+    if (!app.Environment.IsDevelopment())
+        throw new InvalidOperationException("The controlled KM retry command is DEV only.");
     var exitCode = await DevKmOutboxDispatch.RequeueAsync(app.Services, Console.Out,
         requestedOutboxId, requestedEventId, CancellationToken.None);
     await app.DisposeAsync();
@@ -520,6 +554,8 @@ if (requeueKmOutboxEvent)
 }
 if (recoverEquipmentFileDeletion)
 {
+    if (!app.Environment.IsDevelopment())
+        throw new InvalidOperationException("The equipment deletion recovery command is DEV only.");
     var actor = Environment.GetEnvironmentVariable(
         "CSIT_DEV_EQUIPMENT_DELETION_RECOVERY_ACTOR") ?? string.Empty;
     var reason = Environment.GetEnvironmentVariable(
@@ -530,7 +566,7 @@ if (recoverEquipmentFileDeletion)
     Environment.ExitCode = exitCode;
     return;
 }
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || useSharedIdentity && app.Environment.IsProduction())
     app.UseForwardedHeaders();
 
 if (!app.Environment.IsDevelopment())

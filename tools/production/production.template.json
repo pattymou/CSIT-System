@@ -1,0 +1,36 @@
+{
+  "AuthenticationMode": "Oidc",
+  "AllowedHosts": "csit-prod.duckdns.org",
+  "Production": {
+    "PublicOrigin": "https://csit-prod.duckdns.org/",
+    "DataProtectionKeysDirectory": "C:\\ProgramData\\CSIT-PROD\\keys\\data-protection",
+    "KmDispatchApproved": false
+  },
+  "SharedIdentity": {
+    "Authority": "https://csit-identity-prod.duckdns.org/",
+    "ClientId": "csit-prod",
+    "ProvisioningClientId": "csit-provisioning-prod",
+    "SessionDirectory": "C:\\ProgramData\\CSIT-PROD\\state\\oidc-sessions"
+  },
+  "KmIntegrationAuth": {
+    "ClientId": "km-csit-integration-prod",
+    "Audience": "csit.integration.prod",
+    "AllowIsolatedClient": false
+  },
+  "KmIntegration": {
+    "Enabled": false,
+    "VendorEnabled": false,
+    "EquipmentEnabled": false,
+    "ServiceBaseUrl": "https://csit-prod.duckdns.org/"
+  },
+  "KmDeletion": {
+    "Enabled": false,
+    "VendorEnabled": false,
+    "EquipmentEnabled": false
+  },
+  "KmEquipmentAggregateAnalysis": { "Enabled": false },
+  "KmIsolatedDev": { "Enabled": false },
+  "DocumentStorage": { "RootPath": "\\\\REPLACE_WITH_APPROVED_NAS\\CSIT\\DocumentLibrary" },
+  "DocumentStaging": { "RootPath": "C:\\ProgramData\\CSIT-PROD\\staging" },
+  "RawData": { "NasRootPath": "\\\\REPLACE_WITH_APPROVED_NAS\\CSIT\\RawData" }
+}

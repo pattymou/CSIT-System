@@ -78,7 +78,7 @@ public sealed class VerificationAttachmentArchiveTests
         var dto = Assert.Single(await files.GetAsync(application.Id, CsitUser()));
         Assert.Equal(VerificationAttachmentArchiveStatuses.Completed, dto.FormalArchiveStatus);
         Assert.Equal(VerificationAttachmentKmStatuses.Disabled, dto.KmAnalysisStatus);
-        Assert.Equal("KM 尚未啟用", dto.KmAnalysisStatusDisplay);
+        Assert.Equal("等待 KM 服務啟用", dto.KmAnalysisStatusDisplay);
         Assert.Null(dto.FormalArchiveError);
 
         var kmDownload = new KmIntegrationController(

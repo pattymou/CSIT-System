@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SIT.DepartmentSystem.Web.Data;
 using SIT.DepartmentSystem.Web.Entities;
 
@@ -10,7 +11,8 @@ namespace SIT.DepartmentSystem.Web.Services.KmIntegration;
 public sealed class KmManualRetryConflictException(string message) : Exception(message);
 public sealed class KmManualRetryDocumentException(string message) : Exception(message);
 
-public sealed class KmManualRetryService(IDbContextFactory<AppDbContext> dbFactory)
+public sealed class KmManualRetryService(IDbContextFactory<AppDbContext> dbFactory,
+    IOptions<KmIntegrationOptions>? integration = null)
 {
     private static readonly Regex AuthorizationHeader = new(
         @"\bAuthorization\s*:\s*Bearer\s+\S{3,}",
@@ -28,6 +30,8 @@ public sealed class KmManualRetryService(IDbContextFactory<AppDbContext> dbFacto
     public async Task RetryKmSyncAsync(Guid fileId, string requestedBy, string reason,
         CancellationToken cancellationToken = default)
     {
+        if (integration?.Value.Enabled == false)
+            throw new KmManualRetryConflictException("等待 KM 服務啟用");
         if (reason is not null && reason.Any(ch => char.IsControl(ch) ||
             char.GetUnicodeCategory(ch) is UnicodeCategory.Format or
                 UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))

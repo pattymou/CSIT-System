@@ -517,7 +517,7 @@ public sealed class DocumentLibraryTests
         Assert.Equal("report-uploader", listedReport.UploadedBy);
         Assert.Equal("已核准", listedReport.ReviewStatusDisplay);
         Assert.Equal("正式入庫完成", listedReport.ArchiveStatusDisplay);
-        Assert.Equal("KM 尚未啟用", listedReport.KmStatusDisplay);
+        Assert.Equal("等待 KM 服務啟用", listedReport.KmStatusDisplay);
         Assert.Equal($"/api/files/{approvedFinal.Id}/download", listedReport.DownloadUrl);
         var applications = Assert.Single(catalog.Folders, x => x.ParentKey == model.Key && x.Name == "申請單文件");
         var listedApplication = Assert.Single(applications.Files);

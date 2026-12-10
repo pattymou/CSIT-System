@@ -42,7 +42,8 @@ public sealed class DisabledKmIntegrationAuthenticationHandler(
 
 public sealed record KmServicePrincipalRequirement(string RequiredScope) : IAuthorizationRequirement;
 
-public sealed class KmServicePrincipalHandler(IOptions<KmIntegrationAuthOptions> configured)
+public sealed class KmServicePrincipalHandler(IOptions<KmIntegrationAuthOptions> configured,
+    IHostEnvironment? hostEnvironment = null)
     : AuthorizationHandler<KmServicePrincipalRequirement>
 {
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context,
@@ -57,8 +58,11 @@ public sealed class KmServicePrincipalHandler(IOptions<KmIntegrationAuthOptions>
         var scopes = context.User.FindAll("scope")
             .SelectMany(x => x.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         var isLegacyClient =
-            string.Equals(options.ClientId, KmIntegrationAuthorization.LegacyDevKmClientId,
-                StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(options.ClientId) &&
+            (hostEnvironment is null ||
+             hostEnvironment.IsDevelopment() &&
+                 options.ClientId == KmIntegrationAuthorization.LegacyDevKmClientId ||
+             hostEnvironment.IsProduction() && options.ClientId == "km-csit-integration-prod") &&
             string.Equals(client, options.ClientId, StringComparison.Ordinal) &&
             string.Equals(subject, options.ClientId, StringComparison.Ordinal);
         var isIsolatedClient =
@@ -69,7 +73,7 @@ public sealed class KmServicePrincipalHandler(IOptions<KmIntegrationAuthOptions>
             string.Equals(client, options.IsolatedClientId, StringComparison.Ordinal) &&
             string.Equals(subject, options.IsolatedClientId, StringComparison.Ordinal);
         if (identity?.IsAuthenticated == true &&
-            string.Equals(options.Audience, KmIntegrationAuthorization.Audience, StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(options.Audience) &&
             (isLegacyClient || isIsolatedClient) &&
             string.Equals(principalType, "service", StringComparison.Ordinal) &&
             audience.Contains(options.Audience, StringComparer.Ordinal) &&

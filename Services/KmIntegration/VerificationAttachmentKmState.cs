@@ -46,7 +46,7 @@ public static class VerificationAttachmentKmState
         if (!kmEnabled)
         {
             target.KmAnalysisStatus = VerificationAttachmentKmStatuses.Disabled;
-            target.KmAnalysisStatusDisplay = "KM 尚未啟用";
+            target.KmAnalysisStatusDisplay = "等待 KM 服務啟用";
             return;
         }
 

@@ -16,6 +16,7 @@ public static class SharedIdentityOidcConfiguration
         options.UsePkce = true;
         options.RequireHttpsMetadata = true;
         options.CallbackPath = "/signin-oidc";
+        options.SignedOutCallbackPath = "/signout-callback-oidc";
         options.SignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
         options.SaveTokens = false;
         options.MapInboundClaims = false;

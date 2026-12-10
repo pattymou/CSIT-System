@@ -48,10 +48,10 @@ public static class AttachmentStatusPresentation
     public static AttachmentStatusValue Km(bool hasSchedule, bool enabled, string? status,
         bool excludedByPolicy = false)
     {
-        if (excludedByPolicy) return Neutral("KM 尚未啟用");
+        if (excludedByPolicy) return Neutral("KM 不適用");
         if (!hasSchedule || string.IsNullOrWhiteSpace(status))
-            return enabled ? Neutral("尚未派送") : Neutral("KM 尚未啟用");
-        if (!enabled && status == "Pending") return Neutral("KM 尚未啟用");
+            return enabled ? Neutral("尚未派送") : Neutral("等待 KM 服務啟用");
+        if (!enabled && status == "Pending") return Neutral("等待 KM 服務啟用");
         return status switch
         {
             "Pending" or "Dispatching" or "Sent" or "WaitingNotification" or "WaitingAnalysis" or
@@ -59,7 +59,7 @@ public static class AttachmentStatusPresentation
             "Processing" => Pending("KM 分析中"),
             "Completed" => Success("KM 完成"),
             "Failed" => Danger("KM 失敗"),
-            "Disabled" => Neutral("KM 尚未啟用"),
+            "Disabled" => Neutral("等待 KM 服務啟用"),
             _ => Neutral("尚未派送")
         };
     }

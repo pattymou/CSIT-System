@@ -27,7 +27,7 @@ public sealed class AttachmentStatusPresentationTests
 
     [Theory]
     [InlineData(false, true, null, "尚未派送", "neutral")]
-    [InlineData(true, false, "Pending", "KM 尚未啟用", "neutral")]
+    [InlineData(true, false, "Pending", "等待 KM 服務啟用", "neutral")]
     [InlineData(true, false, "Completed", "KM 完成", "success")]
     [InlineData(true, true, "Pending", "待 KM 處理", "pending")]
     [InlineData(true, true, "Processing", "KM 分析中", "pending")]

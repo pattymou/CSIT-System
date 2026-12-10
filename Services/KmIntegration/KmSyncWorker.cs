@@ -23,7 +23,8 @@ public sealed class KmSyncWorker(
     IOptions<KmIntegrationOptions> configured,
     ILogger<KmSyncWorker> logger,
     IOptions<DocumentStorageOptions>? documentStorage = null,
-    IOptions<EquipmentAggregateAnalysisOptions>? aggregateConfigured = null)
+    IOptions<EquipmentAggregateAnalysisOptions>? aggregateConfigured = null,
+    IHostEnvironment? hostEnvironment = null)
 {
     public static async Task<bool> ValidateManualReanalysisSourceAsync(AppDbContext db,
         KmIntegrationOutbox attempt, KmIntegrationOptions options, CancellationToken cancellationToken) =>
@@ -72,6 +73,8 @@ public sealed class KmSyncWorker(
     public async Task<KmSingleDispatchResult> ProcessSingleVerificationAttachmentAsync(
         Guid outboxId, Guid eventId, CancellationToken cancellationToken = default)
     {
+        if (hostEnvironment?.IsProduction() == true)
+            throw new KmSingleDispatchException("Environment", "Controlled single dispatch is DEV only.");
         if (outboxId == Guid.Empty || eventId == Guid.Empty)
             throw new KmSingleDispatchException("Validation", "OutboxId and EventId are required.");
         var options = configured.Value;
@@ -131,6 +134,8 @@ public sealed class KmSyncWorker(
     public async Task<KmSingleDispatchResult> RequeueSingleVerificationAttachmentAsync(
         Guid outboxId, Guid eventId, CancellationToken cancellationToken = default)
     {
+        if (hostEnvironment?.IsProduction() == true)
+            throw new KmSingleDispatchException("Environment", "Controlled single retry is DEV only.");
         if (outboxId == Guid.Empty || eventId == Guid.Empty)
             throw new KmSingleDispatchException("Validation", "OutboxId and EventId are required.");
         var options = configured.Value;
