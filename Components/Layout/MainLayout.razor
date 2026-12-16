@@ -22,7 +22,16 @@
                 }
                 <AuthorizeView>
                     <Authorized>
-                        <a class="topbar-logout" href="/auth/logout" data-enhance-nav="false">登出</a>
+                        <details class="topbar-account-menu">
+                            <summary class="topbar-logout">帳號</summary>
+                            <div class="topbar-account-options">
+                                @if (string.Equals(Configuration["AuthenticationMode"], "Oidc", StringComparison.Ordinal))
+                                {
+                                    <a href="/auth/change-password" data-enhance-nav="false">修改密碼</a>
+                                }
+                                <a href="/auth/logout" data-enhance-nav="false">登出</a>
+                            </div>
+                        </details>
                     </Authorized>
                 </AuthorizeView>
             </div>

@@ -70,10 +70,25 @@ public sealed class AuthControllerRedirectTests
         Assert.Equal(CookieAuthenticationDefaults.AuthenticationScheme, authentication.SignedOutScheme);
     }
 
+    [Fact]
+    public void PasswordManagement_UsesConfiguredIdentityAndRejectsLegacyMode()
+    {
+        var oidc = CreateController(SystemAuthorization.AccessScopes.CsitStaff);
+        Assert.Equal("https://csit-identity-dev.duckdns.org:7443/account/manage-password",
+            Assert.IsType<RedirectResult>(oidc.ChangePassword()).Url);
+
+        var legacy = CreateController(SystemAuthorization.AccessScopes.CsitStaff, "Legacy");
+        Assert.IsType<NotFoundResult>(legacy.ChangePassword());
+    }
+
     private static AuthController CreateController(string scope, string mode = "Oidc")
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { ["AuthenticationMode"] = mode }).Build();
+            new Dictionary<string, string?>
+            {
+                ["AuthenticationMode"] = mode,
+                ["SharedIdentity:Authority"] = "https://csit-identity-dev.duckdns.org:7443/"
+            }).Build();
         return new AuthController(null!, configuration)
         {
             ControllerContext = new ControllerContext

@@ -150,6 +150,17 @@ a:hover{color:#bae6fd}
   background:rgba(14,165,164,.12);
 }
 
+.topbar-account-menu{position:relative}
+.topbar-account-menu summary{cursor:pointer;list-style:none}
+.topbar-account-menu summary::-webkit-details-marker{display:none}
+.topbar-account-options{
+  position:absolute;right:0;top:calc(100% + 6px);min-width:130px;
+  padding:6px;background:#111a2b;border:1px solid var(--border);
+  border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35)
+}
+.topbar-account-options a{display:block;padding:8px 10px;color:var(--text);text-decoration:none;border-radius:5px;white-space:nowrap}
+.topbar-account-options a:hover,.topbar-account-options a:focus-visible{color:#fff;background:rgba(14,165,164,.2)}
+
 .page-body{
   padding:28px;
 }

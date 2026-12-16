@@ -154,6 +154,16 @@ public class AuthController(AdAuthenticationService ad, IConfiguration configura
         return Redirect("/signed-out?signedOut=1");
     }
 
+    [HttpGet("/auth/change-password")]
+    [Authorize]
+    public IActionResult ChangePassword()
+    {
+        if (!UseOidc || !Uri.TryCreate(configuration["SharedIdentity:Authority"], UriKind.Absolute,
+                out var authority) || authority.Scheme != Uri.UriSchemeHttps)
+            return NotFound();
+        return Redirect(new Uri(authority, "account/manage-password").AbsoluteUri);
+    }
+
     [HttpGet("/access-denied")]
     [AllowAnonymous]
     public IActionResult AccessDenied() => StatusCode(StatusCodes.Status403Forbidden,
