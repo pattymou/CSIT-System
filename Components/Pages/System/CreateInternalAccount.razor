@@ -28,38 +28,6 @@
             </div>
         </div>
     }
-    else if (_result is not null)
-    {
-        <section class="surface-card account-result-card" role="status">
-            <div class="account-result-icon" aria-hidden="true">✓</div>
-            <div class="account-result-content">
-                <div class="account-section-kicker">建立完成</div>
-                <h2>帳號建立成功</h2>
-                @if (_result.IsIdempotentReplay)
-                {
-                    <div class="account-alert account-alert-warning">
-                        帳號已建立成功，但一次性臨時密碼無法再次顯示。
-                    </div>
-                }
-                else
-                {
-                    <div class="account-alert account-alert-warning">此臨時密碼只顯示一次，請立即安全地交付給使用者。</div>
-                }
-                <dl class="account-result-list">
-                    <div><dt>Account</dt><dd>@_result.Account</dd></div>
-                    @if (!_result.IsIdempotentReplay && !string.IsNullOrEmpty(_result.TemporaryPassword))
-                    {
-                        <div><dt>Temporary Password</dt><dd><code class="user-select-all">@_result.TemporaryPassword</code></dd></div>
-                    }
-                    <div>
-                        <dt>有效期限</dt>
-                        <dd>@(_result.TemporaryPasswordExpiresAt?.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss") ?? "-")</dd>
-                    </div>
-                </dl>
-                <p class="account-result-note"><strong>首次登入必須修改密碼。</strong></p>
-            </div>
-        </section>
-    }
     else if (_options is not null)
     {
         @if (!string.IsNullOrWhiteSpace(CurrentFormMessage))
@@ -251,37 +219,6 @@
         <div class="account-alert account-alert-success" role="status">@_editSuccess</div>
     }
 
-    @if (_passwordResetResult is not null)
-    {
-        <section class="surface-card account-result-card account-password-result" role="status"
-                 aria-labelledby="password-reset-result-title">
-            <div class="account-result-icon" aria-hidden="true">✓</div>
-            <div class="account-result-content">
-                <div class="account-section-kicker">密碼重設</div>
-                <h2 id="password-reset-result-title">密碼重設成功</h2>
-                <div class="account-alert account-alert-warning">
-                    臨時密碼只顯示一次。請安全地提供給使用者；使用者下次登入時必須設定新密碼。
-                </div>
-                <dl class="account-result-list">
-                    <div><dt>Account</dt><dd>@_passwordResetResult.Account</dd></div>
-                    <div>
-                        <dt>Temporary Password</dt>
-                        <dd class="account-password-value">
-                            <code class="user-select-all">@_passwordResetResult.TemporaryPassword</code>
-                            <button type="button" class="account-copy-button" @onclick="CopyTemporaryPasswordAsync">
-                                複製
-                            </button>
-                        </dd>
-                    </div>
-                    <div>
-                        <dt>有效期限</dt>
-                        <dd>@(_passwordResetResult.TemporaryPasswordExpiresAt?.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss") ?? "-")</dd>
-                    </div>
-                </dl>
-            </div>
-        </section>
-    }
-
     @if (!_loading && _options is not null)
     {
         <section class="surface-card option-panel account-list-section" aria-labelledby="account-list-title">
@@ -322,7 +259,7 @@
             {
                 <div class="account-alert account-alert-danger" role="alert">@_listMessage</div>
             }
-            else if (_listLoading)
+            else if (_listLoading && _accounts.Count == 0)
             {
                 <div class="account-list-loading" role="status">
                     <span class="account-loading-indicator" aria-hidden="true"></span>
@@ -435,6 +372,47 @@
 
     </div>
 
+    @if (ResultForModal is { } result)
+    {
+        <div class="account-dialog-backdrop account-result-backdrop" role="presentation">
+            <section class="account-dialog account-result-dialog" role="dialog" aria-modal="true"
+                     aria-labelledby="account-result-title" aria-describedby="account-result-note">
+                <div class="account-result-icon" aria-hidden="true">✓</div>
+                <h2 id="account-result-title">@(_passwordResetResult is not null ? "密碼重設成功" : "帳號建立成功")</h2>
+                @if (result.IsIdempotentReplay)
+                {
+                    <div class="account-alert account-alert-warning">操作已完成，但一次性臨時密碼無法再次顯示。</div>
+                }
+                else
+                {
+                    <div class="account-alert account-alert-warning">臨時密碼只顯示一次，請立即安全地交付給使用者。</div>
+                }
+                <dl class="account-result-list">
+                    <div><dt>帳號</dt><dd>@result.Account</dd></div>
+                    @if (!result.IsIdempotentReplay && !string.IsNullOrEmpty(result.TemporaryPassword))
+                    {
+                        <div>
+                            <dt>臨時密碼</dt>
+                            <dd class="account-password-value">
+                                <code class="user-select-all">@result.TemporaryPassword</code>
+                                <button type="button" class="account-copy-button" @onclick="CopyTemporaryPasswordAsync">複製</button>
+                            </dd>
+                        </div>
+                    }
+                    <div><dt>有效期限</dt><dd>@(result.TemporaryPasswordExpiresAt?.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss") ?? "未提供")</dd></div>
+                </dl>
+                @if (!string.IsNullOrEmpty(_copyFeedback))
+                {
+                    <p class="account-copy-feedback" role="status" aria-live="polite">@_copyFeedback</p>
+                }
+                <p id="account-result-note" class="account-result-note">首次登入須修改密碼。</p>
+                <div class="account-dialog-actions">
+                    <button type="button" class="account-reset-confirm" @onclick="CloseResultModal">完成</button>
+                </div>
+            </section>
+        </div>
+    }
+
     @if (_passwordResetTarget is not null)
     {
         <div class="account-dialog-backdrop" role="presentation">
@@ -498,6 +476,7 @@
     private List<ManagedAccountListItem> _accounts = [];
     private InternalAccountProvisioningResult? _result;
     private InternalAccountProvisioningResult? _passwordResetResult;
+    private string? _copyFeedback;
     private ManagedAccountListItem? _passwordResetTarget;
     private ManagedAccountListItem? _deleteTarget;
     private string? _passwordResetIdempotencyKey;
@@ -518,6 +497,7 @@
     private string? _listActionMessage;
     private bool _listActionWarning;
     private string _accountSearch = string.Empty;
+    private InternalAccountProvisioningResult? ResultForModal => _passwordResetResult ?? _result;
 
     private bool IsEditMode => _editorForm.IdentityUserId != Guid.Empty;
     private bool IsEditingSelf => IsEditMode && _options is not null &&
@@ -681,8 +661,28 @@
 
     private async Task CopyTemporaryPasswordAsync()
     {
-        if (!string.IsNullOrEmpty(_passwordResetResult?.TemporaryPassword))
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _passwordResetResult.TemporaryPassword);
+        if (string.IsNullOrEmpty(ResultForModal?.TemporaryPassword)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", ResultForModal.TemporaryPassword);
+            _copyFeedback = "複製成功";
+        }
+        catch (JSException)
+        {
+            _copyFeedback = "複製失敗，請手動複製。";
+        }
+    }
+
+    private void CloseResultModal()
+    {
+        if (_result is not null)
+        {
+            _editorForm = NewEditorForm();
+            _idempotencyKey = null;
+        }
+        _result = null;
+        _passwordResetResult = null;
+        _copyFeedback = null;
     }
 
     private async Task BeginDeleteAsync(Guid identityUserId)

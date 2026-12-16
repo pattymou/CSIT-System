@@ -195,8 +195,7 @@
 .account-delete-confirm:hover { background: rgba(159, 18, 57, .35); }
 .account-action-button:disabled { cursor: not-allowed; opacity: .45; }
 
-.account-state-card,
-.account-result-card {
+.account-state-card {
     padding: 26px;
     border: 1px solid rgba(96, 140, 178, .18);
     border-radius: 22px;
@@ -215,8 +214,6 @@
     animation: account-spin .8s linear infinite;
 }
 
-.account-result-card { display: flex; gap: 20px; }
-.account-password-result { margin: 18px 0; }
 .account-password-value { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .account-copy-button {
     padding: 6px 10px;
@@ -242,9 +239,8 @@
     font-weight: 900;
 }
 
-.account-result-content { min-width: 0; flex: 1; }
-.account-result-content h2 { margin: 5px 0 16px; }
 .account-result-list { display: grid; gap: 10px; margin: 18px 0; }
+.account-copy-feedback { margin: 0 0 12px; color: #99f6e4; font-weight: 700; }
 
 .account-result-list > div {
     display: grid;
@@ -341,6 +337,8 @@
 }
 
 .account-dialog-danger { border-color: rgba(251, 113, 133, .3); }
+.account-result-dialog { border-color: rgba(45, 212, 191, .35); }
+.account-result-dialog .account-result-icon { margin-bottom: 14px; }
 .account-dialog h2 { margin: 6px 0 14px; color: #f8fafc; }
 .account-dialog p { color: #aec3d4; line-height: 1.65; }
 .account-dialog-account strong { color: #f8fafc; }
@@ -431,12 +429,12 @@
 
 @media (max-width: 760px) {
     .account-create-page { padding-bottom: 20px; }
-    .account-result-card { flex-direction: column; }
     .account-result-list > div { grid-template-columns: 1fr; gap: 4px; }
     .account-actions-column { width: 260px; min-width: 260px; }
     .account-row-actions { gap: 6px; }
     .account-action-button { padding-inline: 8px; font-size: .74rem; }
     .account-dialog-backdrop { padding: 12px; place-items: end center; }
+    .account-result-backdrop { place-items: center; }
     .account-dialog { max-height: calc(100vh - 24px); padding: 22px 18px; }
     .account-dialog-actions { flex-direction: column-reverse; }
     .account-dialog-actions button { width: 100%; }
