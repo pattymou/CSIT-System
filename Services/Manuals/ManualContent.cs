@@ -106,7 +106,7 @@ public static class ManualContent
                 [("欄位未出現", "檢查產品類型對應、啟用狀態及顯示條件。")]),
 
             new("/system/system-options", "維護系統使用的基礎參數與預約設定。", "管理權限；需具寫入權限才可新增或修改。",
-                [new("選擇類別", "從「Administration」選「參數管理」，切換客戶、NPI、部門、SubPU、Team、Team Leader、設備類別、資產資料夾、三層公版資料夾、TestReport 資料夾或設備預約設定。", "internal/system-options-lookup.png"),
+                [new("選擇類別", "從「Administration」選「參數管理」，預設顯示「部門」；依序可切換部門、Team、Team Leader、設備類別及設備預約設定。客戶、NPI、SubPU 請在新版驗證申請單設定管理。儲存路徑設定仍供系統使用，不在此頁維護。"),
                  new("新增與修改", "填顯示名稱、實際值、排序、啟用及備註，按「新增參數」；既有列按編輯後用「儲存修改」。"),
                  new("確認效果", "儲存後回到對應類別核對清單及排序；Team Leader 對應關係使用頁面專屬設定區。")],
                 ["顯示名稱：使用者看到的文字。", "實際值：供系統識別，編輯既有項目時不可隨意變更。", "排序／啟用：影響選項顯示。"],

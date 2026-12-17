@@ -208,6 +208,10 @@
 </div>
 
 <style>
+    body:has(.system-option-page) {
+        background: #0a1018;
+    }
+
     .system-option-page {
         display: flex;
         flex-direction: column;
@@ -424,20 +428,14 @@
 @code {
     private readonly List<string> _categories =
     [
-        "Customer",
-        "NPI",
         "Department",
-        "SubPu",
         "Team",
         "TeamLeader",
         "ApparatusKind",
-        "ThreeLevelRootPath",
-        "AssetRootPath",
-        "TestReportRootPath"
-        ,"Reservation"
+        "Reservation"
     ];
 
-    private string _selectedCategory = "Customer";
+    private string _selectedCategory = "Department";
     private bool IsTeamRoutingCategory => _selectedCategory == "TeamLeader";
     private string? _message;
     private bool _isError;
@@ -451,7 +449,7 @@
 
     private SystemOptionUpsertRequest _form = new()
     {
-        Category = "Customer",
+        Category = "Department",
         IsEnabled = true
     };
 
@@ -467,7 +465,7 @@
     {
         var value = e.Value?.ToString();
 
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || !_categories.Contains(value))
         {
             return;
         }
@@ -654,16 +652,10 @@
     {
         return category switch
         {
-            "Customer" => "客戶",
-            "NPI" => "NPI",
             "Department" => "部門",
-            "SubPu" => "SubPU",
             "Team" => "Team",
             "TeamLeader" => "Team Leader",
             "ApparatusKind" => "設備類別",
-            "AssetRootPath" => "資產資料夾",
-            "ThreeLevelRootPath" => "三層公版資料夾",
-            "TestReportRootPath" => "TestReport資料夾",
             "Reservation" => "設備預約設定",
 
             _ => category
