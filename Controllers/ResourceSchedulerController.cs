@@ -31,10 +31,11 @@ public sealed class ResourceSchedulerController : ControllerBase
     private IActionResult ToError(Exception ex) => ex switch
     {
         KeyNotFoundException => NotFound(new { error = ex.Message }),
+        UnauthorizedAccessException => StatusCode(StatusCodes.Status403Forbidden, new { error = ex.Message }),
         InvalidOperationException => Conflict(new { error = ex.Message }),
         ArgumentException => BadRequest(new { error = ex.Message }),
         _ => StatusCode(StatusCodes.Status500InternalServerError)
     };
 
-    private static bool IsExpected(Exception ex) => ex is KeyNotFoundException or InvalidOperationException or ArgumentException;
+    private static bool IsExpected(Exception ex) => ex is KeyNotFoundException or UnauthorizedAccessException or InvalidOperationException or ArgumentException;
 }

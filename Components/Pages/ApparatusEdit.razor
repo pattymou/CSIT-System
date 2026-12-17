@@ -74,6 +74,7 @@
             <div class="form-row"><label>設備位置</label><input @bind="_form.Place" /></div>
             <div class="form-row"><label>保管人 *</label><select required @bind="_form.CustodianAccount" @bind:after="OnCustodianChanged"><option value="">請選擇保管人</option>@foreach (var user in AllowedCustodians) { <option value="@user.Account">@user.DisplayName</option> }</select></div>
             <div class="form-row"><label>設備狀態</label><select @bind="_form.ReservationStatus"><option>可借用</option><option>校驗中</option><option>異常維修中</option><option>不可借用</option><option>採購中</option></select></div>
+            <div class="form-row"><label>外部人員可查看</label><select @bind="_form.IsVisibleToExternalUsers"><option value="true">可查看</option><option value="false">不可查看</option></select></div>
         </div>
 
         @if (ShowOwnershipCorrection)
@@ -565,7 +566,8 @@
 
     private ApparatusUpsertRequest _form = new()
     {
-        ReservationStatus = "可借用"
+        ReservationStatus = "可借用",
+        IsVisibleToExternalUsers = false
     };
 
     private List<SelectedUploadFile> _selectedFiles = new();
@@ -671,7 +673,7 @@
         _deletionStartedAt.Clear();
         _deletionStatusMessage = null;
         _message = null;
-        _form = new ApparatusUpsertRequest { ReservationStatus = "可借用" };
+        _form = new ApparatusUpsertRequest { ReservationStatus = "可借用", IsVisibleToExternalUsers = false };
         _selectedFiles = new();
         _files = new();
         _ownUploads = [];
@@ -731,6 +733,7 @@
                     OwnerTeamOptionId = detail.OwnerTeamOptionId,
                     Agent = detail.Agent,
                     ReservationStatus = string.IsNullOrWhiteSpace(detail.ReservationStatus) ? "可借用" : detail.ReservationStatus,
+                    IsVisibleToExternalUsers = detail.IsVisibleToExternalUsers,
                     Feature = detail.Feature,
                     Spec = detail.Spec,
                     Note = detail.Note

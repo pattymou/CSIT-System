@@ -111,7 +111,8 @@ public sealed class KmEquipmentLiveStatusService(
             await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
             // Select only allowed equipment columns. Reservation rows never leave CSIT.
             var equipment = await db.Apparatuses.AsNoTracking()
-                .Where(x => x.Id == equipmentId && x.ModuleCode == "equipment")
+                .Where(x => x.Id == equipmentId && x.ModuleCode == "equipment"
+                    && (identityCategory != "RdApplicant" || x.IsVisibleToExternalUsers))
                 .Select(x => new { x.Id, x.Name, x.Model, x.CustodianAccount })
                 .SingleOrDefaultAsync(cancellationToken);
             if (equipment is null) return (KmAuthorityLookupOutcome.Active, null);
@@ -170,6 +171,9 @@ public sealed class KmEquipmentSearchService(
         var identity = await authority.GetAsync(subject, cancellationToken);
         if (identity.Outcome != KmAuthorityLookupOutcome.Active)
             return (identity.Outcome, null);
+        if (identity.Status?.IdentityCategory is not ("CsitStaff" or "RdApplicant"))
+            return (KmAuthorityLookupOutcome.Unavailable, null);
+        var isExternal = identity.Status.IdentityCategory == "RdApplicant";
 
         try
         {
@@ -177,6 +181,7 @@ public sealed class KmEquipmentSearchService(
             var term = query.Trim().ToLowerInvariant();
             var rows = await db.Apparatuses.AsNoTracking()
                 .Where(x => x.ModuleCode == "equipment" &&
+                    (!isExternal || x.IsVisibleToExternalUsers) &&
                     (x.Name.ToLower().Contains(term) ||
                      (x.Model != null && x.Model.ToLower().Contains(term))))
                 .OrderBy(x => x.Name).ThenBy(x => x.Id)

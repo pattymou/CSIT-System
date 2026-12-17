@@ -6,14 +6,15 @@ namespace SIT.DepartmentSystem.Web.Services.Interfaces;
 
 public interface IReservationService
 {
-    Task<IReadOnlyList<ReservationEnvironmentOptionDto>> GetEnvironmentOptionsAsync(CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<ReservationEnvironmentGroupTeamDto>> GetEnvironmentGroupTeamsAsync(CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<ReservationEnvironmentGroupDto>> GetEnvironmentGroupsAsync(Guid? teamOptionId = null, CancellationToken cancellationToken = default);
-    Task<ReservationEnvironmentGroupDto?> GetEnvironmentGroupAsync(Guid groupId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ReservationEnvironmentOptionDto>> GetEnvironmentOptionsAsync(ClaimsPrincipal user, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ReservationEnvironmentGroupTeamDto>> GetEnvironmentGroupTeamsAsync(ClaimsPrincipal user, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ReservationEnvironmentGroupDto>> GetEnvironmentGroupsAsync(ClaimsPrincipal user, Guid? teamOptionId = null, CancellationToken cancellationToken = default);
+    Task<ReservationEnvironmentGroupDto?> GetEnvironmentGroupAsync(Guid groupId, ClaimsPrincipal user, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ReservationOverviewDto>> GetEnvironmentGroupCalendarAsync(
         Guid groupId,
         DateTime start,
         DateTime end,
+        ClaimsPrincipal user,
         bool includeHistory = false,
         CancellationToken cancellationToken = default);
     Task<ReservationApplicationOptionsDto> GetApplicationOptionsAsync(ClaimsPrincipal user, CancellationToken cancellationToken = default);
@@ -32,7 +33,7 @@ public interface IReservationService
         bool includeHistory = false,
         CancellationToken cancellationToken = default);
     Task<ReservationDetailDto?> GetReviewDetailAsync(Guid id, ClaimsPrincipal user, ReservationReviewScope scope, CancellationToken cancellationToken = default);
-    Task<ReservationOverviewPageDto> GetOverviewAsync(ReservationOverviewQuery query, CancellationToken cancellationToken = default);
+    Task<ReservationOverviewPageDto> GetOverviewAsync(ReservationOverviewQuery query, ClaimsPrincipal user, CancellationToken cancellationToken = default);
     Task<ReservationDetailDto> SubmitAsync(Guid id, ClaimsPrincipal user, CancellationToken cancellationToken = default);
     Task<ReservationDetailDto> ApproveAsync(Guid id, ClaimsPrincipal user, CancellationToken cancellationToken = default);
     Task<ReservationDetailDto> RejectAsync(Guid id, ClaimsPrincipal user, string? reason, CancellationToken cancellationToken = default);

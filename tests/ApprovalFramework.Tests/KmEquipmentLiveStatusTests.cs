@@ -24,7 +24,7 @@ public sealed class KmEquipmentLiveStatusTests
             var equipment = new Apparatus
             {
                 Id = "EQ-001", Name = "Spectrum Analyzer", Model = "X1",
-                ModuleCode = "equipment", CustodianAccount = "keeper"
+                ModuleCode = "equipment", CustodianAccount = "keeper", IsVisibleToExternalUsers = true
             };
             db.Apparatuses.Add(equipment);
             db.Users.Add(new AppUser { Id = Guid.NewGuid(), Account = "keeper", DisplayName = "設備保管人" });
@@ -132,6 +132,27 @@ public sealed class KmEquipmentLiveStatusTests
         }
     }
 
+    [Fact]
+    public async Task HiddenEquipmentIsAbsentForExternalAuthority_ButVisibleToStaff()
+    {
+        var factory = new Factory();
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Apparatuses.Add(new Apparatus { Id = "HIDDEN", Name = "Hidden Meter",
+                ModuleCode = "equipment", CustodianAccount = "keeper", IsVisibleToExternalUsers = false });
+            db.Users.Add(new AppUser { Id = Guid.NewGuid(), Account = "keeper", DisplayName = "Keeper" });
+            await db.SaveChangesAsync();
+        }
+        var external = new StubAuthority(subject, true, "RdApplicant");
+        Assert.Null((await new KmEquipmentLiveStatusService(factory, external)
+            .GetAsync(subject, "HIDDEN", CancellationToken.None)).Equipment);
+        Assert.Empty((await new KmEquipmentSearchService(factory, external)
+            .SearchAsync(subject, "Hidden", 1, 20, CancellationToken.None)).Page!.Items);
+        var staff = new StubAuthority(subject, true, "CsitStaff");
+        Assert.NotNull((await new KmEquipmentLiveStatusService(factory, staff)
+            .GetAsync(subject, "HIDDEN", CancellationToken.None)).Equipment);
+    }
+
     private static KmEquipmentLiveStatusController NewController(Factory factory,
         IKmAuthorityAccessLookup authority) => new(
         new KmEquipmentLiveStatusService(factory, authority),
@@ -228,12 +249,14 @@ public sealed class KmEquipmentSearchTests
         Assert.Null(page);
     }
 
-    private sealed class StubAuthority(Guid expected, KmAuthorityLookupOutcome outcome)
+    private sealed class StubAuthority(Guid expected, KmAuthorityLookupOutcome outcome,
+        string category = "CsitStaff")
         : IKmAuthorityAccessLookup
     {
         public Task<KmAuthorityLookup> GetAsync(Guid actual, CancellationToken cancellationToken) =>
             Task.FromResult(new KmAuthorityLookup(actual == expected ? outcome :
-                KmAuthorityLookupOutcome.Denied, null));
+                KmAuthorityLookupOutcome.Denied,
+                new KmAuthorityAccessStatus(expected, true, category, "DEV", 1, 1)));
     }
 
     private sealed class Factory : IDbContextFactory<AppDbContext>

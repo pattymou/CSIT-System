@@ -38,12 +38,18 @@ public sealed class ReservationService : IReservationService
     }
 
     public async Task<IReadOnlyList<ReservationEnvironmentOptionDto>> GetEnvironmentOptionsAsync(
-        CancellationToken cancellationToken = default) =>
-        await _db.TestEnvironments.AsNoTracking()
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken = default)
+    {
+        var isExternal = GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant;
+        return await _db.TestEnvironments.AsNoTracking()
             .Where(x => x.Status == TestEnvironmentStatus.Active)
             .Where(x => x.ExecutionProfiles.Any(p =>
                 p.Status == TestExecutionProfileStatus.Active
-                && p.EquipmentGroup.Status == EquipmentGroupStatus.Active))
+                && p.EquipmentGroup.Status == EquipmentGroupStatus.Active
+                && (!isExternal
+                    || !p.EquipmentGroup.Requirements.Any(r => r.PreferredEquipment != null
+                        && !r.PreferredEquipment.IsVisibleToExternalUsers))))
             .OrderBy(x => x.Name)
             .Select(x => new ReservationEnvironmentOptionDto
             {
@@ -52,7 +58,10 @@ public sealed class ReservationService : IReservationService
                 Name = x.Name,
                 Profiles = x.ExecutionProfiles
                     .Where(p => p.Status == TestExecutionProfileStatus.Active
-                        && p.EquipmentGroup.Status == EquipmentGroupStatus.Active)
+                        && p.EquipmentGroup.Status == EquipmentGroupStatus.Active
+                        && (!isExternal
+                            || !p.EquipmentGroup.Requirements.Any(r => r.PreferredEquipment != null
+                                && !r.PreferredEquipment.IsVisibleToExternalUsers)))
                     .OrderBy(p => p.Name)
                     .Select(p => new ReservationProfileOptionDto
                     {
@@ -83,15 +92,21 @@ public sealed class ReservationService : IReservationService
                             }).ToList()
                     }).ToList()
              }).ToListAsync(cancellationToken);
+    }
 
     public async Task<IReadOnlyList<ReservationEnvironmentGroupTeamDto>> GetEnvironmentGroupTeamsAsync(
-        CancellationToken cancellationToken = default) =>
-        await _db.SystemOptions.AsNoTracking()
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken = default)
+    {
+        var isExternal = GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant;
+        return await _db.SystemOptions.AsNoTracking()
             .Where(x => x.Category == SystemOptionCategories.Team
                 && x.IsEnabled
                 && _db.EquipmentGroups.Any(group =>
                     group.OwnerTeamOptionId == x.Id
-                    && group.Status == EquipmentGroupStatus.Active))
+                    && group.Status == EquipmentGroupStatus.Active
+                    && (!isExternal
+                        || !group.Devices.Any(device => !device.Apparatus.IsVisibleToExternalUsers))))
             .OrderBy(x => x.Sort).ThenBy(x => x.Name).ThenBy(x => x.Value)
             .Select(x => new ReservationEnvironmentGroupTeamDto
             {
@@ -100,11 +115,15 @@ public sealed class ReservationService : IReservationService
                 Value = x.Value,
                 EnvironmentGroupCount = _db.EquipmentGroups.Count(group =>
                     group.OwnerTeamOptionId == x.Id
-                    && group.Status == EquipmentGroupStatus.Active)
+                    && group.Status == EquipmentGroupStatus.Active
+                    && (!isExternal
+                        || !group.Devices.Any(device => !device.Apparatus.IsVisibleToExternalUsers)))
             })
             .ToListAsync(cancellationToken);
+    }
 
     public async Task<IReadOnlyList<ReservationEnvironmentGroupDto>> GetEnvironmentGroupsAsync(
+        ClaimsPrincipal user,
         Guid? teamOptionId = null,
         CancellationToken cancellationToken = default)
     {
@@ -112,6 +131,8 @@ public sealed class ReservationService : IReservationService
             .Include(x => x.OwnerTeamOption)
             .Include(x => x.Devices).ThenInclude(x => x.Apparatus)
             .Where(x => x.Status == EquipmentGroupStatus.Active);
+        if (GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant)
+            query = query.Where(x => !x.Devices.Any(device => !device.Apparatus.IsVisibleToExternalUsers));
         if (teamOptionId.HasValue)
             query = query.Where(x => x.OwnerTeamOptionId == teamOptionId.Value);
 
@@ -123,13 +144,17 @@ public sealed class ReservationService : IReservationService
 
     public async Task<ReservationEnvironmentGroupDto?> GetEnvironmentGroupAsync(
         Guid groupId,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken = default)
     {
+        var isExternal = GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant;
         var group = await _db.EquipmentGroups.AsNoTracking()
             .Include(x => x.OwnerTeamOption)
             .Include(x => x.Devices).ThenInclude(x => x.Apparatus)
             .SingleOrDefaultAsync(
-                x => x.Id == groupId && x.Status == EquipmentGroupStatus.Active,
+                x => x.Id == groupId && x.Status == EquipmentGroupStatus.Active
+                    && (!isExternal
+                        || !x.Devices.Any(device => !device.Apparatus.IsVisibleToExternalUsers)),
                 cancellationToken);
         return group is null ? null : MapEnvironmentGroup(group);
     }
@@ -138,14 +163,18 @@ public sealed class ReservationService : IReservationService
         Guid groupId,
         DateTime start,
         DateTime end,
+        ClaimsPrincipal user,
         bool includeHistory = false,
         CancellationToken cancellationToken = default)
     {
+        var isExternal = GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant;
         ValidateTimeRange(start, end);
         if (end - start > TimeSpan.FromDays(93))
             throw new InvalidOperationException("Calendar range cannot exceed 93 days.");
         if (!await _db.EquipmentGroups.AsNoTracking().AnyAsync(
-                x => x.Id == groupId && x.Status == EquipmentGroupStatus.Active,
+                x => x.Id == groupId && x.Status == EquipmentGroupStatus.Active
+                    && (!isExternal
+                        || !x.Devices.Any(device => !device.Apparatus.IsVisibleToExternalUsers)),
                 cancellationToken))
             throw new KeyNotFoundException($"Equipment group {groupId} was not found.");
 
@@ -160,6 +189,8 @@ public sealed class ReservationService : IReservationService
         // that contains several members of the group therefore remains one calendar event.
         return await _db.Reservations.AsNoTracking()
             .Where(x => x.StartTime < end && start < x.EndTime && statuses.Contains(x.Status))
+            .Where(x => !isExternal
+                || !x.Items.Any(item => _db.Apparatuses.Any(a => a.Id == item.ApparatusId && !a.IsVisibleToExternalUsers)))
             .Where(x => x.Items.Any(item => memberships.Any(member => member.ApparatusId == item.ApparatusId)))
             .OrderBy(x => x.StartTime).ThenBy(x => x.ReservationNo)
             .Select(x => new ReservationOverviewDto
@@ -248,7 +279,8 @@ public sealed class ReservationService : IReservationService
         {
             var prepared = await PrepareRequestAsync(
                 request.Mode, request.Items, request.EnvironmentGroupId,
-                request.TestExecutionProfileId, request.Selections, cancellationToken);
+                request.TestExecutionProfileId, request.Selections,
+                GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant, cancellationToken);
             if (request.Mode == ReservationMode.Environment)
                 await EnsureEnvironmentNoOverlapAsync(prepared.ApparatusIds, request.StartTime, request.EndTime, null, cancellationToken);
             else
@@ -349,7 +381,8 @@ public sealed class ReservationService : IReservationService
 
             var prepared = await PrepareRequestAsync(
                 request.Mode, request.Items, request.EnvironmentGroupId,
-                request.TestExecutionProfileId, request.Selections, cancellationToken);
+                request.TestExecutionProfileId, request.Selections,
+                GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant, cancellationToken);
             if (request.Mode == ReservationMode.Environment)
                 await EnsureEnvironmentNoOverlapAsync(prepared.ApparatusIds, request.StartTime, request.EndTime, entity.Id, cancellationToken);
             else
@@ -520,6 +553,7 @@ public sealed class ReservationService : IReservationService
 
     public async Task<ReservationOverviewPageDto> GetOverviewAsync(
         ReservationOverviewQuery query,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -534,6 +568,8 @@ public sealed class ReservationService : IReservationService
             : [ReservationStatus.Pending, ReservationStatus.Approved, ReservationStatus.Borrowed];
         var source = _db.Reservations.AsNoTracking()
             .Where(x => x.StartTime < query.To && query.From < x.EndTime && statuses.Contains(x.Status));
+        if (GetKnownScope(user) == SystemAuthorization.AccessScopes.RdApplicant)
+            source = source.Where(x => !x.Items.Any(item => _db.Apparatuses.Any(a => a.Id == item.ApparatusId && !a.IsVisibleToExternalUsers)));
         if (query.Status.HasValue) source = source.Where(x => x.Status == query.Status.Value);
         if (!string.IsNullOrWhiteSpace(query.ApparatusId))
         {
@@ -618,6 +654,8 @@ public sealed class ReservationService : IReservationService
             EnsureOwner(entity, account);
             if (entity.Status is not ReservationStatus.Approved and not ReservationStatus.Borrowed)
                 throw new InvalidOperationException("Only an Approved or Borrowed reservation can request an extension.");
+            await LockApparatusAsync(entity.Items.Select(x => x.ApparatusId).ToArray(), cancellationToken);
+            await EnsureExternalVisibilityAsync(entity.Items.Select(x => x.ApparatusId).ToArray(), user, cancellationToken);
             if (entity.ExtensionRequests.Any(x => x.Status == ReservationExtensionRequestStatus.Pending))
                 throw new InvalidOperationException("This reservation already has a Pending extension request.");
             await _policy.ValidateExtensionDurationAsync(entity.EndTime, request.RequestedEndTime, cancellationToken);
@@ -889,6 +927,7 @@ public sealed class ReservationService : IReservationService
             EnsureOwner(entity, account);
             EnsureDirectSingleApparatus(entity);
             await ValidateFinalApprovalAsync(entity, cancellationToken);
+            await EnsureExternalVisibilityAsync(entity.Items.Select(x => x.ApparatusId).ToArray(), user, cancellationToken);
             var now = DateTime.UtcNow;
             entity.Submit(now);
             AddAudit(entity, NewAudit(entity.Id, ReservationAuditActions.Submitted, ReservationStatus.Draft,
@@ -1113,7 +1152,7 @@ public sealed class ReservationService : IReservationService
         string[] apparatusIds;
         if (IsGroupEnvironmentReservation(entity))
         {
-            var prepared = await PrepareEnvironmentGroupAsync(entity.EquipmentGroupId!.Value, cancellationToken);
+            var prepared = await PrepareEnvironmentGroupAsync(entity.EquipmentGroupId!.Value, false, cancellationToken);
             apparatusIds = prepared.ApparatusIds;
             EnsureEnvironmentCompositionUnchanged(entity.Items, apparatusIds);
             await EnsureEnvironmentNoOverlapAsync(
@@ -1147,7 +1186,7 @@ public sealed class ReservationService : IReservationService
         string[] apparatusIds;
         if (IsGroupEnvironmentReservation(entity))
         {
-            var prepared = await PrepareEnvironmentGroupAsync(entity.EquipmentGroupId!.Value, cancellationToken);
+            var prepared = await PrepareEnvironmentGroupAsync(entity.EquipmentGroupId!.Value, false, cancellationToken);
             apparatusIds = prepared.ApparatusIds;
             EnsureEnvironmentCompositionUnchanged(entity.Items, apparatusIds);
             await EnsureEnvironmentNoOverlapAsync(
@@ -1226,6 +1265,18 @@ public sealed class ReservationService : IReservationService
         }
 
         return apparatuses;
+    }
+
+    private async Task EnsureExternalVisibilityAsync(
+        IReadOnlyCollection<string> apparatusIds,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken)
+    {
+        if (GetKnownScope(user) != SystemAuthorization.AccessScopes.RdApplicant) return;
+        if (await _db.Apparatuses.AsNoTracking().AnyAsync(
+                x => apparatusIds.Contains(x.Id) && !x.IsVisibleToExternalUsers,
+                cancellationToken))
+            throw new UnauthorizedAccessException("This equipment is unavailable to external users.");
     }
 
     private async Task<AppUser> ResolveApplicantAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
@@ -1319,6 +1370,7 @@ public sealed class ReservationService : IReservationService
 
     private async Task<PreparedReservation> PrepareEnvironmentGroupAsync(
         Guid groupId,
+        bool isExternal,
         CancellationToken cancellationToken)
     {
         // Lock the group first. Besides stabilizing its enabled state, PostgreSQL's
@@ -1337,6 +1389,8 @@ public sealed class ReservationService : IReservationService
 
         await LockApparatusAsync(apparatusIds, cancellationToken);
         var apparatuses = await LoadAndValidateApparatusAsync(apparatusIds, cancellationToken);
+        if (isExternal && apparatuses.Any(x => !x.IsVisibleToExternalUsers))
+            throw new UnauthorizedAccessException("This equipment group is unavailable to external users.");
 
         if (group.Status != EquipmentGroupStatus.Active)
             throw new InvalidOperationException("測試環境群組目前未啟用。");
@@ -1415,6 +1469,7 @@ public sealed class ReservationService : IReservationService
         Guid? environmentGroupId,
         Guid? profileId,
         IReadOnlyCollection<ReservationRequirementSelectionRequest>? selections,
+        bool isExternal,
         CancellationToken cancellationToken)
     {
         if (mode == ReservationMode.Direct)
@@ -1426,6 +1481,8 @@ public sealed class ReservationService : IReservationService
             var ids = NormalizeApparatusIds(directItems);
             await LockApparatusAsync(ids, cancellationToken);
             var directApparatuses = await LoadAndValidateApparatusAsync(ids, cancellationToken);
+            if (isExternal && directApparatuses.Any(x => !x.IsVisibleToExternalUsers))
+                throw new UnauthorizedAccessException("This equipment is unavailable to external users.");
             await _environmentGroupDevices.EnsureDirectReservationAllowedAsync(ids, cancellationToken);
             await _availability.EnsureBookableAsync(ids, cancellationToken);
             return new PreparedReservation(
@@ -1442,7 +1499,7 @@ public sealed class ReservationService : IReservationService
 
         // ApparatusIds supplied by the caller are intentionally ignored. The current
         // EquipmentGroupDevice membership is the sole source of ReservationItems.
-        return await PrepareEnvironmentGroupAsync(environmentGroupId.Value, cancellationToken);
+        return await PrepareEnvironmentGroupAsync(environmentGroupId.Value, isExternal, cancellationToken);
     }
 
     private static string[] NormalizeApparatusIds(IReadOnlyCollection<ReservationItemRequest>? items)

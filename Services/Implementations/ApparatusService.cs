@@ -162,6 +162,7 @@ public class ApparatusService : IApparatusService
                 Model = x.Model,
                 Number = x.Number,
                 ReservationStatus = x.ReservationStatus,
+                IsVisibleToExternalUsers = x.IsVisibleToExternalUsers,
                 Place = x.Place,
                 Custodian = _db.Users
                     .Where(user => x.CustodianAccount != null
@@ -305,6 +306,7 @@ public class ApparatusService : IApparatusService
             OwnerTeamOptionId = ownership.OwnerTeamOptionId,
             Agent = request.Agent,
             ReservationStatus = string.IsNullOrWhiteSpace(request.ReservationStatus) ? "可借用" : request.ReservationStatus,
+            IsVisibleToExternalUsers = moduleCode == "equipment" && request.IsVisibleToExternalUsers == true,
             Feature = request.Feature,
             Spec = request.Spec,
             Note = request.Note,
@@ -380,6 +382,8 @@ public class ApparatusService : IApparatusService
         entity.OwnerTeamOptionId = ownership.OwnerTeamOptionId;
         entity.Agent = request.Agent;
         entity.ReservationStatus = request.ReservationStatus;
+        if (moduleCode == "equipment" && request.IsVisibleToExternalUsers.HasValue)
+            entity.IsVisibleToExternalUsers = request.IsVisibleToExternalUsers.Value;
         entity.Feature = request.Feature;
         entity.Spec = request.Spec;
         entity.Note = request.Note;
@@ -999,6 +1003,7 @@ public class ApparatusService : IApparatusService
             OwnerTeamName = x.OwnerTeamOption == null ? null : DepartmentTeamRules.DisplayName(x.OwnerTeamOption.Name, x.OwnerTeamOption.Value),
             Agent = x.Agent,
             ReservationStatus = x.ReservationStatus,
+            IsVisibleToExternalUsers = x.IsVisibleToExternalUsers,
             Feature = x.Feature,
             Spec = x.Spec,
             Note = x.Note,

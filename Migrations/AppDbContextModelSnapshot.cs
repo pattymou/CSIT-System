@@ -63,6 +63,11 @@ namespace SIT.DepartmentSystem.Web.Migrations
                     b.Property<DateOnly?>("InspectionDate")
                         .HasColumnType("date");
 
+                    b.Property<bool>("IsVisibleToExternalUsers")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -1086,6 +1091,7 @@ namespace SIT.DepartmentSystem.Web.Migrations
                             t.HasCheckConstraint("ck_equipment_aggregate_dispatch_status", "dispatch_status IN ('Pending','Dispatching','Accepted','RetryWaiting','Deferred','Failed','Superseded')");
 
                             t.HasCheckConstraint("ck_equipment_aggregate_request_manifest", "length(manifest_hash) = 64");
+
                             t.HasCheckConstraint("ck_equipment_aggregate_request_attempt", "attempt_number >= 1");
 
                             t.HasCheckConstraint("ck_equipment_aggregate_request_status", "status IN ('Pending','Completed','Failed','Superseded')");

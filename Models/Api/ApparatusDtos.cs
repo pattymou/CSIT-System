@@ -15,6 +15,7 @@ public class ApparatusListItemDto
     public string? Model { get; set; }
     public string? Number { get; set; }
     public string? ReservationStatus { get; set; }
+    public bool IsVisibleToExternalUsers { get; set; }
     public string? Place { get; set; }
     public string? Custodian { get; set; }
     public string? CustodianAccount { get; set; }
@@ -67,6 +68,7 @@ public class ApparatusDetailDto
     public string? OwnerTeamName { get; set; }
     public string? Agent { get; set; }
     public string? ReservationStatus { get; set; }
+    public bool IsVisibleToExternalUsers { get; set; }
     public string? Feature { get; set; }
     public string? Spec { get; set; }
     public string? Note { get; set; }
@@ -125,6 +127,7 @@ public class ApparatusUpsertRequest
     public bool ConfirmOwnershipChange { get; set; }
     public string? Agent { get; set; }
     public string? ReservationStatus { get; set; }
+    public bool? IsVisibleToExternalUsers { get; set; }
     public string? Feature { get; set; }
     public string? Spec { get; set; }
     public string? Note { get; set; }

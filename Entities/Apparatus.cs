@@ -47,6 +47,7 @@ public class Apparatus
     public string? Agent { get; set; }
 
     public string ReservationStatus { get; set; } = "可借用";
+    public bool IsVisibleToExternalUsers { get; set; }
 
     public string? Feature { get; set; }
     public string? Spec { get; set; }

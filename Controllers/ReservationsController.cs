@@ -54,31 +54,33 @@ public class ReservationsController : ControllerBase
             ApparatusReservationRules.EquipmentModuleCode,
             keyword,
             kind: null);
-        return Ok(items.Where(x => ApparatusReservationRules.IsBookable(x.ModuleCode, x.ReservationStatus)));
+        var isExternal = User.HasClaim(SystemAuthorization.AccessScopeClaim, SystemAuthorization.AccessScopes.RdApplicant);
+        return Ok(items.Where(x => ApparatusReservationRules.IsBookable(x.ModuleCode, x.ReservationStatus)
+            && (!isExternal || x.IsVisibleToExternalUsers)));
     }
 
     [HttpGet("environment-options")]
     [Authorize(Policy = SystemAuthorization.Policies.ReservationUser)]
     public async Task<IActionResult> GetEnvironmentOptions(CancellationToken cancellationToken) =>
-        Ok(await _reservationService.GetEnvironmentOptionsAsync(cancellationToken));
+        Ok(await _reservationService.GetEnvironmentOptionsAsync(User, cancellationToken));
 
     [HttpGet("environment-group-teams")]
     [Authorize(Policy = SystemAuthorization.Policies.ReservationUser)]
     public async Task<IActionResult> GetEnvironmentGroupTeams(CancellationToken cancellationToken) =>
-        Ok(await _reservationService.GetEnvironmentGroupTeamsAsync(cancellationToken));
+        Ok(await _reservationService.GetEnvironmentGroupTeamsAsync(User, cancellationToken));
 
     [HttpGet("environment-groups")]
     [Authorize(Policy = SystemAuthorization.Policies.ReservationUser)]
     public async Task<IActionResult> GetEnvironmentGroups(
         [FromQuery] Guid? teamOptionId,
         CancellationToken cancellationToken) =>
-        Ok(await _reservationService.GetEnvironmentGroupsAsync(teamOptionId, cancellationToken));
+        Ok(await _reservationService.GetEnvironmentGroupsAsync(User, teamOptionId, cancellationToken));
 
     [HttpGet("environment-groups/{groupId:guid}")]
     [Authorize(Policy = SystemAuthorization.Policies.ReservationUser)]
     public async Task<IActionResult> GetEnvironmentGroup(Guid groupId, CancellationToken cancellationToken)
     {
-        var result = await _reservationService.GetEnvironmentGroupAsync(groupId, cancellationToken);
+        var result = await _reservationService.GetEnvironmentGroupAsync(groupId, User, cancellationToken);
         return result is null ? NotFound() : Ok(result);
     }
 
@@ -94,7 +96,7 @@ public class ReservationsController : ControllerBase
         try
         {
             return Ok(await _reservationService.GetEnvironmentGroupCalendarAsync(
-                groupId, start, end, includeHistory, cancellationToken));
+                groupId, start, end, User, includeHistory, cancellationToken));
         }
         catch (Exception ex) when (IsExpected(ex))
         {
@@ -116,6 +118,8 @@ public class ReservationsController : ControllerBase
             if (end > start && end - start > TimeSpan.FromDays(93))
                 throw new ArgumentException("Availability range cannot exceed 93 days.");
 
+            if (await _reservationService.GetEnvironmentGroupAsync(groupId, User, cancellationToken) is null)
+                return NotFound();
             return Ok(await _environmentAvailabilityService.GetAvailabilityAsync(
                 groupId, start, end, excludeReservationId, cancellationToken));
         }
@@ -196,7 +200,7 @@ public class ReservationsController : ControllerBase
     [Authorize(Policy = SystemAuthorization.Policies.ReservationUser)]
     public async Task<IActionResult> Overview([FromQuery] ReservationOverviewQuery query, CancellationToken cancellationToken)
     {
-        try { return Ok(await _reservationService.GetOverviewAsync(query, cancellationToken)); }
+        try { return Ok(await _reservationService.GetOverviewAsync(query, User, cancellationToken)); }
         catch (Exception ex) when (IsExpected(ex)) { return ToErrorResult(ex); }
     }
 

@@ -49,6 +49,19 @@ public sealed class ResourceSchedulerService : IResourceSchedulerService
         if (profile.EquipmentGroup.Status != EquipmentGroupStatus.Active)
             throw new InvalidOperationException("Equipment group is not Active.");
 
+        var scope = user.FindFirstValue(SystemAuthorization.AccessScopeClaim);
+        if (scope is not (SystemAuthorization.AccessScopes.RdApplicant or SystemAuthorization.AccessScopes.CsitStaff))
+            throw new UnauthorizedAccessException("A recognized access scope is required.");
+        var isExternal = scope == SystemAuthorization.AccessScopes.RdApplicant;
+        if (isExternal)
+        {
+            var preferredIds = profile.EquipmentGroup.Requirements
+                .Select(x => x.PreferredEquipmentId).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
+            if (await _db.Apparatuses.AsNoTracking().AnyAsync(
+                    x => preferredIds.Contains(x.Id) && !x.IsVisibleToExternalUsers, cancellationToken))
+                throw new UnauthorizedAccessException("This equipment group is unavailable to external users.");
+        }
+
         var requirementStates = new List<RequirementState>();
         foreach (var requirement in profile.EquipmentGroup.Requirements
                      .OrderByDescending(x => x.Required)
@@ -60,6 +73,13 @@ public sealed class ResourceSchedulerService : IResourceSchedulerService
                 requirement.ResourceType,
                 requirement.CapabilityTag,
                 cancellationToken: cancellationToken);
+            if (isExternal && matchingIds.Count > 0)
+            {
+                var visibleIds = await _db.Apparatuses.AsNoTracking()
+                    .Where(x => matchingIds.Contains(x.Id) && x.IsVisibleToExternalUsers)
+                    .Select(x => x.Id).ToListAsync(cancellationToken);
+                matchingIds = matchingIds.Intersect(visibleIds, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+            }
             string? configurationFailure = null;
             if (!string.IsNullOrWhiteSpace(requirement.PreferredEquipmentId)
                 && !matchingIds.Contains(requirement.PreferredEquipmentId))

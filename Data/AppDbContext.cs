@@ -653,6 +653,7 @@ public class AppDbContext : DbContext
             entity.Property(x => x.Kind).HasMaxLength(100).IsRequired();
             entity.Property(x => x.CustodianAccount).HasMaxLength(100);
             entity.Property(x => x.ReservationStatus).HasMaxLength(50);
+              entity.Property(x => x.IsVisibleToExternalUsers).HasDefaultValue(false);
             entity.Property(x => x.VendorId).HasColumnName("vendor_id");
             entity.Property(x => x.StorageFolderName).HasColumnName("storage_folder_name").HasMaxLength(240);
             entity.Property(x => x.Xmin).HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();

@@ -22,6 +22,10 @@ public sealed class EquipmentAggregateAnalysisController(
         if (string.IsNullOrWhiteSpace(apparatusId) || string.IsNullOrWhiteSpace(moduleCode)) return BadRequest();
         var id = apparatusId.Trim();
         var module = moduleCode.Trim().ToLowerInvariant();
+        if (User.HasClaim(SystemAuthorization.AccessScopeClaim, SystemAuthorization.AccessScopes.RdApplicant)
+            && !await db.Apparatuses.AsNoTracking().AnyAsync(x => x.Id == id &&
+                x.ModuleCode == "equipment" && x.IsVisibleToExternalUsers, cancellationToken))
+            return NotFound();
         var result = await service.GetAsync(id, module, cancellationToken);
         if (result is not null) return Ok(result);
         var idExists = await db.Apparatuses.AsNoTracking().AnyAsync(x => x.Id == id, cancellationToken);
