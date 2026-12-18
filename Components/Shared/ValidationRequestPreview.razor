@@ -85,21 +85,24 @@
                         <div class="validation-test-grid">
                             @foreach (var item in category.TestItems.Where(x => x.IsEnabled))
                             {
-                                <label class="validation-test-item @(item.IsMandatory ? "mandatory" : null)">
-                                    <input type="checkbox" checked="@IsSelected(item)" disabled="@(ReadOnly || item.IsMandatory)" @onchange="e => SetTestItem(item, e)" />
-                                    <span><strong>@item.DisplayLabel</strong><small>@(item.IsMandatory ? "必選" : "可選")</small>
-                                        @if (!string.IsNullOrWhiteSpace(item.Description)) { <small>@item.Description</small> }
-                                    </span>
-                                </label>
-                                @if (IsSelected(item) && item.Parameters.Count > 0)
-                                {
-                                    <div class="validation-test-parameters">
-                                        @foreach (var parameter in item.Parameters.Where(x => x.IsEnabled))
-                                        {
-                                            <ValidationRequestParameterInput Parameter="parameter" Values="ParameterValues(item.Code)" ReadOnly="ReadOnly" />
-                                        }
-                                    </div>
-                                }
+                                var showParameters = IsSelected(item) && item.Parameters.Any(x => x.IsEnabled);
+                                <div class="validation-test-entry @(showParameters ? "with-parameters" : null)" data-test-item-code="@item.Code" @key="item.Code">
+                                    <label class="validation-test-item @(item.IsMandatory ? "mandatory" : null)">
+                                        <input type="checkbox" checked="@IsSelected(item)" disabled="@(ReadOnly || item.IsMandatory)" @onchange="e => SetTestItem(item, e)" />
+                                        <span><strong>@item.DisplayLabel</strong><small>@(item.IsMandatory ? "必選" : "可選")</small>
+                                            @if (!string.IsNullOrWhiteSpace(item.Description)) { <small>@item.Description</small> }
+                                        </span>
+                                    </label>
+                                    @if (showParameters)
+                                    {
+                                        <div class="validation-test-parameters">
+                                            @foreach (var parameter in item.Parameters.Where(x => x.IsEnabled))
+                                            {
+                                                <ValidationRequestParameterInput Parameter="parameter" Values="ParameterValues(item.Code)" ReadOnly="ReadOnly" />
+                                            }
+                                        </div>
+                                    }
+                                </div>
                             }
                         </div>
                     </div>
