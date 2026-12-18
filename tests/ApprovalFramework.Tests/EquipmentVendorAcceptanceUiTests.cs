@@ -170,7 +170,10 @@ public sealed class EquipmentVendorAcceptanceUiTests
         Assert.DoesNotContain("既有廠牌文字（Brand）", edit);
         Assert.DoesNotContain("正式廠商主檔 *", edit);
         Assert.Contains("value=\"@VendorSelectionValue\" @onchange=\"OnVendorChanged\"", edit);
-        Assert.Contains("原始廠牌：@_form.Brand（尚未連結）", edit);
+        Assert.Contains("<option value=\"\"></option>", edit);
+        Assert.DoesNotContain("原始廠牌：", edit);
+        Assert.Contains("_form.Brand = null;", edit);
+        Assert.Contains("_form.Manufacturer = null;", edit);
         Assert.Contains("@bind:after=\"OnCustodianChanged\"", edit);
         Assert.Contains("@if (ShowOwnershipCorrection)", edit);
         Assert.Contains("Shared Identity 正式資料驗證", edit);
