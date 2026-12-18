@@ -50,24 +50,12 @@
             <div class="form-row full-width equipment-brand-group">
                 <label>廠牌</label>
                 <select value="@VendorSelectionValue" @onchange="OnVendorChanged">
-                    @if (_isEdit && !_form.VendorId.HasValue && !string.IsNullOrWhiteSpace(_form.Brand))
-                    {
-                        <option value="">原始廠牌：@_form.Brand（尚未連結）</option>
-                    }
-                    else if (!_isEdit)
-                    {
-                        <option value="">可不選擇廠牌</option>
-                    }
-                    else if (!_form.VendorId.HasValue)
-                    {
-                        <option value="">尚未連結廠商主檔</option>
-                    }
+                    <option value=""></option>
                     @foreach (var vendor in _vendorOptions)
                     {
                         <option value="@vendor.Id">@vendor.Name@(!vendor.IsActive ? "（已停用，僅保留歷史關聯）" : "")</option>
                     }
                 </select>
-                <small>廠牌可不選；若選擇廠商主檔，須為啟用中的廠商。舊設備未連結時會保留原始廠牌，不會自動猜測配對。</small>
             </div>
             <div class="form-row"><label>型號</label><input @bind="_form.Model" /></div>
             <div class="form-row"><label>序號</label><input @bind="_form.Number" /></div>
@@ -1290,8 +1278,9 @@
     {
         if (!Guid.TryParse(args.Value?.ToString(), out var vendorId))
         {
-            // Legacy equipment may remain unlinked until the user explicitly selects a vendor.
-            if (!_isEdit) _form.VendorId = null;
+            _form.VendorId = null;
+            _form.Brand = null;
+            _form.Manufacturer = null;
             return;
         }
 
@@ -1303,6 +1292,7 @@
         {
             _form.VendorId = vendorId;
             _form.Brand = vendor.Name;
+            _form.Manufacturer = vendor.Name;
         }
     }
 

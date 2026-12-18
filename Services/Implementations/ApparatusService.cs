@@ -351,6 +351,7 @@ public class ApparatusService : IApparatusService
             throw new InvalidOperationException("設備部門或 Team 歸屬變更必須明確確認。");
         }
         var vendorChanged = moduleCode == "equipment" && entity.VendorId != request.VendorId;
+        var vendorCleared = vendorChanged && !request.VendorId.HasValue;
         ApplyConcurrencyToken(entity, request.RowVersion);
 
         entity.ModuleCode = moduleCode;
@@ -359,11 +360,11 @@ public class ApparatusService : IApparatusService
         entity.NameEn = request.NameEn;
         entity.Kind = request.Kind!.Trim();
         entity.PartNo = request.PartNo;
-        entity.Manufacturer = selectedVendor?.Name ?? request.Manufacturer;
+        entity.Manufacturer = vendorCleared ? null : (selectedVendor?.Name ?? request.Manufacturer);
         entity.ManufacturerNumber = request.ManufacturerNumber;
         if (moduleCode == "equipment") entity.VendorId = request.VendorId;
         if (moduleCode != "equipment") entity.Brand = request.Brand;
-        else if (vendorChanged && selectedVendor is not null) entity.Brand = selectedVendor.Name;
+        else if (vendorChanged) entity.Brand = selectedVendor?.Name;
         entity.Model = request.Model;
         entity.Number = request.Number;
         entity.ProcurementStaff = request.ProcurementStaff;
@@ -1159,11 +1160,7 @@ public class ApparatusService : IApparatusService
             return request.VendorId.HasValue
                 ? await _db.Vendors.AsNoTracking().SingleOrDefaultAsync(x => x.Id == request.VendorId.Value)
                 : null; // Historical links remain valid after a vendor is disabled.
-        if (!request.VendorId.HasValue)
-        {
-            if (entity.VendorId.HasValue) throw new InvalidOperationException("不可清除設備既有的正式廠商關聯。");
-            return null;
-        }
+        if (!request.VendorId.HasValue) return null;
         return await _db.Vendors.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == request.VendorId.Value && x.IsActive)
             ?? throw new InvalidOperationException("只能選擇啟用中的廠商。");

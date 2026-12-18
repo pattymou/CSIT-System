@@ -452,6 +452,17 @@ public sealed class EquipmentVendorManagementTests
             await Assert.ThrowsAsync<InvalidOperationException>(() => apparatus.CreateAsync("equipment",
                 Request(vendorId, ownership.DepartmentId, ownership.TeamId, "ASSET-5678")));
 
+            var clearVendor = Request(null, ownership.DepartmentId, ownership.TeamId);
+            clearVendor.Brand = "stale brand";
+            clearVendor.Manufacturer = "stale manufacturer";
+            Assert.True(await apparatus.UpdateAsync("equipment", equipmentId, clearVendor));
+            var cleared = Assert.IsType<ApparatusDetailDto>(await apparatus.GetByIdAsync("equipment", equipmentId));
+            Assert.Null(cleared.VendorId);
+            Assert.Null(cleared.Brand);
+            Assert.Null(cleared.Manufacturer);
+            Assert.Equal(5, cleared.Files.Count);
+            Assert.NotNull(await db.Vendors.FindAsync(vendorId));
+
             db.Apparatuses.Add(new Apparatus
             {
                 Id = "LEGACY-EQ", ModuleCode = "equipment", Name = "Legacy", Kind = "Tester",
