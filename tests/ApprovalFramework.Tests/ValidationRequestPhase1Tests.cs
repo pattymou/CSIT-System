@@ -1,5 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using SIT.DepartmentSystem.Web.Components.Shared;
 using SIT.DepartmentSystem.Web.Data;
 using SIT.DepartmentSystem.Web.Entities;
 using SIT.DepartmentSystem.Web.Models.Api;
@@ -62,9 +67,21 @@ public sealed class ValidationRequestPhase1Tests
         var small = await service.GetPreviewAsync("SMALLCELL");
         var smallFields = Flatten(small.Sections).ToDictionary(x => x.Code);
         Assert.True(smallFields["SMALLCELL_CHIPSET"].IsRequired);
-        Assert.True(smallFields["SMALLCELL_MODEM_DRIVER"].IsRequired);
+        Assert.DoesNotContain("SMALLCELL_MODEM_DRIVER", smallFields.Keys);
+        Assert.DoesNotContain("CELL_IDENTITY", smallFields.Keys);
         Assert.True(smallFields["RF_POWER_ANTENNA"].IsRequired);
-        Assert.All(new[] { "DUPLEX", "CELL_IDENTITY", "RF_ANTENNA_CONFIG", "GPS_ANTENNA", "POWER_SUPPLY", "POWER_CONSUMPTION", "SYNC_SOURCE", "MANAGEMENT_PORT", "LED_DISPLAY", "BACKHAUL", "MAXIMUM_UE", "DEPLOYMENT" }, code => Assert.False(smallFields[code].IsRequired));
+        Assert.All(new[] { "DUPLEX", "CELL_BAND", "RF_ANTENNA_CONFIG", "GPS_ANTENNA", "POWER_SUPPLY", "POWER_CONSUMPTION", "SYNC_SOURCE", "MANAGEMENT_PORT", "LED_DISPLAY", "BACKHAUL", "MAXIMUM_UE", "DEPLOYMENT" }, code => Assert.False(smallFields[code].IsRequired));
+        Assert.Equal("Cell Band 頻段", smallFields["CELL_BAND"].DisplayLabel);
+        Assert.Equal("SingleSelect", smallFields["CELL_BAND"].FieldType);
+        Assert.Equal(["n79", "n78", "n77", "n48", "B3+n78"], smallFields["CELL_BAND"].Options.Select(x => x.DisplayLabel));
+        Assert.All(new[] { "RF_MIMO", "RF_BUILTIN", "GPS_ANTENNA" }, code => Assert.Equal("MultiSelect", smallFields[code].FieldType));
+        Assert.Equal(["2x2", "4x4"], smallFields["RF_MIMO"].Options.Select(x => x.DisplayLabel));
+        Assert.Equal(["Yes", "No"], smallFields["RF_BUILTIN"].Options.Select(x => x.DisplayLabel));
+        Assert.Equal(["Build-in", "External"], smallFields["GPS_ANTENNA"].Options.Select(x => x.DisplayLabel));
+        var oruFields = Flatten((await service.GetPreviewAsync("O_RU")).Sections).ToDictionary(x => x.Code);
+        Assert.Equal(smallFields["CELL_BAND"].Id, oruFields["CELL_BAND"].Id);
+        var cellularFields = Flatten((await service.GetPreviewAsync("FIVE_G_ODU")).Sections).ToDictionary(x => x.Code);
+        Assert.True(cellularFields["CELLULAR_MODEM_DRIVER"].IsRequired);
     }
 
     [Fact]
@@ -78,6 +95,55 @@ public sealed class ValidationRequestPhase1Tests
         Assert.Empty(category.TestItems.Single(x => x.Code == "SC_FUNCTIONAL").Parameters);
         Assert.Equal(3, category.TestItems.Single(x => x.Code == "SC_OTA_THROUGHPUT").Parameters.Count);
         Assert.Contains(category.TestItems.SelectMany(x => x.Parameters), x => x.DesignNote!.Contains("no limit is inferred"));
+    }
+
+    [Fact]
+    public async Task SmallCellFieldsRenderOneBandChoiceAndIndependentMultipleAntennaChoices()
+    {
+        var service = await CreateService();
+        var preview = await service.GetPreviewAsync("SMALLCELL");
+        var fields = Flatten(preview.Sections).ToDictionary(x => x.Code);
+        var values = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["CELL_BAND"] = ["N78"],
+            ["RF_MIMO"] = ["2X2", "4X4"],
+            ["RF_BUILTIN"] = ["YES", "NO"],
+            ["GPS_ANTENNA"] = ["BUILTIN", "EXTERNAL"]
+        };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+
+        async Task<string> Render(string code) => await renderer.Dispatcher.InvokeAsync(async () =>
+            System.Net.WebUtility.HtmlDecode((await renderer.RenderComponentAsync<ValidationRequestFieldPreview>(ParameterView.FromDictionary(
+                new Dictionary<string, object?>
+                {
+                    [nameof(ValidationRequestFieldPreview.Field)] = fields[code],
+                    [nameof(ValidationRequestFieldPreview.Values)] = values
+                }))).ToHtmlString()));
+
+        var band = await Render("CELL_BAND");
+        Assert.Contains("<select", band);
+        Assert.DoesNotContain("type=\"text\"", band);
+        foreach (var label in new[] { "n79", "n78", "n77", "n48", "B3+n78" })
+            Assert.Contains($">{label}</option>", band);
+        foreach (var code in new[] { "RF_MIMO", "RF_BUILTIN", "GPS_ANTENNA" })
+        {
+            var html = await Render(code);
+            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "type=\"checkbox\" checked").Count);
+        }
+
+        var saved = new ValidationRequestSubmissionDto
+        {
+            TemplateVersionId = preview.TemplateVersionId, TemplateVersion = preview.TemplateVersion,
+            ProductTypeCode = preview.ProductTypeCode, FormSnapshot = preview, FieldValues = values
+        };
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<ValidationRequestSubmissionDto>(
+            System.Text.Json.JsonSerializer.Serialize(saved))!;
+        Assert.Equal(values["CELL_BAND"], reopened.FieldValues["CELL_BAND"]);
+        foreach (var code in new[] { "RF_MIMO", "RF_BUILTIN", "GPS_ANTENNA" })
+            Assert.Equal(values[code], reopened.FieldValues[code]);
     }
 
     [Fact]

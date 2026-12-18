@@ -160,16 +160,15 @@ internal static class ValidationRequestSeedData
 
         const string small = "TYPE_SMALLCELL";
         Field(small, "SMALLCELL_CHIPSET", "LTE/5G Chipset Model Name", "Text", 10, true);
-        Field(small, "SMALLCELL_MODEM_DRIVER", "LTE/5G Modem Driver Version", "Text", 20, true);
         Field(small, "DUPLEX", "Duplex／TDD 配置能力", "MultiSelect", 30); Options("DUPLEX", ("FDD", "FDD"), ("TDD", "TDD"));
-        Field(small, "CELL_IDENTITY", "Cell identity 能力", "Text", 40, help: "PCI、Cell ID、TAC、PLMN 等可設定範圍。");
+        Field(small, "CELL_BAND", "Cell Band 頻段", "SingleSelect", 40); Options("CELL_BAND", ("N79", "n79"), ("N78", "n78"), ("N77", "n77"), ("N48", "n48"), ("B3_N78", "B3+n78"));
         Field(small, "RF_POWER_ANTENNA", "RF power／天線配置", "Group", 50, true);
         Field(small, "TX_POWER_MAX", "Tx Power Max", "Number", 10, true, parent: "RF_POWER_ANTENNA", validation: "{\"integer\":true,\"unit\":\"dB\"}");
         Field(small, "TX_POWER_MIN", "Tx Power Min", "Number", 20, true, parent: "RF_POWER_ANTENNA", validation: "{\"integer\":true,\"unit\":\"dB\"}");
         Field(small, "RF_ANTENNA_CONFIG", "RF 天線配置", "Group", 60);
-        Field(small, "RF_MIMO", "MIMO", "SingleSelect", 10, parent: "RF_ANTENNA_CONFIG"); Options("RF_MIMO", ("2X2", "2x2"), ("4X4", "4x4"));
-        Field(small, "RF_BUILTIN", "Build-in RF Antenna", "SingleSelect", 20, parent: "RF_ANTENNA_CONFIG"); Options("RF_BUILTIN", ("YES", "Yes"), ("NO", "No"));
-        Field(small, "GPS_ANTENNA", "GPS Antenna", "SingleSelect", 70); Options("GPS_ANTENNA", ("BUILTIN", "Build-in"), ("EXTERNAL", "External"));
+        Field(small, "RF_MIMO", "MIMO", "MultiSelect", 10, parent: "RF_ANTENNA_CONFIG"); Options("RF_MIMO", ("2X2", "2x2"), ("4X4", "4x4"));
+        Field(small, "RF_BUILTIN", "Build-in RF Antenna", "MultiSelect", 20, parent: "RF_ANTENNA_CONFIG"); Options("RF_BUILTIN", ("YES", "Yes"), ("NO", "No"));
+        Field(small, "GPS_ANTENNA", "GPS Antenna", "MultiSelect", 70); Options("GPS_ANTENNA", ("BUILTIN", "Build-in"), ("EXTERNAL", "External"));
         Field(small, "POWER_SUPPLY", "電源供應", "Group", 80);
         Field(small, "POWER_INPUT", "Power Input", "MultiSelect", 10, parent: "POWER_SUPPLY"); Options("POWER_INPUT", ("AC", "AC"), ("DC", "DC"));
         Field(small, "POE_PLUS", "PoE+", "SingleSelect", 20, parent: "POWER_SUPPLY"); Options("POE_PLUS", ("YES", "Yes"), ("NO", "No"));
