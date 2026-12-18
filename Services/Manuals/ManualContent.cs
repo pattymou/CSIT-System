@@ -56,7 +56,7 @@ public static class ManualContent
 
             new("/assets/equipment", "管理設備基本資料、測試環境與附件，查詢設備使用及綜合分析。", "可查閱的內部人員；新增、修改與附件操作依資產權限開放。",
                 [new("查找設備", "從「Department」選「設備管理」，用清單篩選設備並開啟明細。", "internal/equipment-list.png"),
-                 new("建立及維護", "有編輯權限者按「＋ 新增」，填設備分類、設備名稱、啟用中的廠商、保管人、設備狀態及「外部人員可查看」，按「確定」建立。新設備預設不可供外部人員查看。", "internal/equipment-create-basic.png"),
+                 new("建立及維護", "有編輯權限者按「＋ 新增」，填設備分類、設備名稱、啟用中的廠商、保管人、設備狀態及必填的「外部人員可查看」，按「確定」建立。新設備預設「可查看」，可依需要改選「不可查看」；編輯時會保留已儲存的設定。", "internal/equipment-create-basic.png"),
                  new("確認歸屬", "選保管人後核對系統帶入的部門及設備所屬 Team；跨部門或 Team 變更時，勾選歸屬變更確認後才儲存。"),
                  new("檢查設備明細", "開啟設備明細，核對基本資料、設備狀態與使用資訊；要調整資料按「修改設備資訊」。", "internal/equipment-detail.png"),
                  new("附件與證明", "新設備可在建立前選附件，一併按「確定」提交；既有設備從修改頁選檔按「上傳」。回到明細查看審核與正式入庫狀態。", "internal/equipment-attachments.png"),

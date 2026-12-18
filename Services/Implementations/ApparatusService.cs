@@ -251,7 +251,7 @@ public class ApparatusService : IApparatusService
     {
         moduleCode = NormalizeModuleCode(moduleCode);
 
-        ValidateUpsert(request);
+        ValidateUpsert(moduleCode, request);
         var selectedVendor = await ValidateNewEquipmentVendorAsync(moduleCode, request);
         var ownership = await ValidateOwnershipAsync(
             request,
@@ -338,7 +338,7 @@ public class ApparatusService : IApparatusService
             return false;
         }
 
-        ValidateUpsert(request);
+        ValidateUpsert(moduleCode, request);
         var selectedVendor = await ValidateEquipmentVendorUpdateAsync(moduleCode, entity, request);
         var ownership = await ValidateOwnershipAsync(
             request,
@@ -1265,8 +1265,10 @@ public class ApparatusService : IApparatusService
         if (saveChanges) await _db.SaveChangesAsync();
     }
 
-    private static void ValidateUpsert(ApparatusUpsertRequest request)
+    private static void ValidateUpsert(string moduleCode, ApparatusUpsertRequest request)
     {
+        if (moduleCode == "equipment" && !request.IsVisibleToExternalUsers.HasValue)
+            throw new InvalidOperationException("請選擇外部人員可查看。");
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             throw new InvalidOperationException("名稱不可空白");

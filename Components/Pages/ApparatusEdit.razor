@@ -74,7 +74,7 @@
             <div class="form-row"><label>設備位置</label><input @bind="_form.Place" /></div>
             <div class="form-row"><label>保管人 *</label><select required @bind="_form.CustodianAccount" @bind:after="OnCustodianChanged"><option value="">請選擇保管人</option>@foreach (var user in AllowedCustodians) { <option value="@user.Account">@user.DisplayName</option> }</select></div>
             <div class="form-row"><label>設備狀態</label><select @bind="_form.ReservationStatus"><option>可借用</option><option>校驗中</option><option>異常維修中</option><option>不可借用</option><option>採購中</option></select></div>
-            <div class="form-row"><label>外部人員可查看</label><select @bind="_form.IsVisibleToExternalUsers"><option value="true">可查看</option><option value="false">不可查看</option></select></div>
+            <div class="form-row"><label>外部人員可查看 *</label><select required @bind="ExternalVisibilitySelection"><option value="">請選擇外部可見性</option><option value="true">可查看</option><option value="false">不可查看</option></select></div>
         </div>
 
         @if (ShowOwnershipCorrection)
@@ -546,6 +546,12 @@
     private string AssetDisplayName => GetAssetDisplayName();
     private bool IsEquipment => string.Equals(EffectiveModuleCode, "equipment", StringComparison.OrdinalIgnoreCase);
 
+    private string ExternalVisibilitySelection
+    {
+        get => _form.IsVisibleToExternalUsers switch { true => "true", false => "false", _ => "" };
+        set => _form.IsVisibleToExternalUsers = value switch { "true" => true, "false" => false, _ => null };
+    }
+
     private bool _isEdit => !string.IsNullOrWhiteSpace(Id);
     private bool _saving;
     private bool _uploading;
@@ -567,7 +573,7 @@
     private ApparatusUpsertRequest _form = new()
     {
         ReservationStatus = "可借用",
-        IsVisibleToExternalUsers = false
+        IsVisibleToExternalUsers = true
     };
 
     private List<SelectedUploadFile> _selectedFiles = new();
@@ -673,7 +679,7 @@
         _deletionStartedAt.Clear();
         _deletionStatusMessage = null;
         _message = null;
-        _form = new ApparatusUpsertRequest { ReservationStatus = "可借用", IsVisibleToExternalUsers = false };
+        _form = new ApparatusUpsertRequest { ReservationStatus = "可借用", IsVisibleToExternalUsers = true };
         _selectedFiles = new();
         _files = new();
         _ownUploads = [];
@@ -840,6 +846,12 @@
         {
             _message = "類別不可空白。";
             Console.WriteLine("[ApparatusEdit] Save blocked. Kind is empty.");
+            return;
+        }
+
+        if (IsEquipment && !_form.IsVisibleToExternalUsers.HasValue)
+        {
+            _message = "請選擇外部人員可查看。";
             return;
         }
 

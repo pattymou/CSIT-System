@@ -230,6 +230,49 @@ public sealed class EquipmentVendorManagementTests
     }
 
     [Fact]
+    public async Task EquipmentVisibility_RequiresChoice_AndPersistsBothValues()
+    {
+        await using var db = NewDb();
+        var root = NewRoot();
+        try
+        {
+            var ownership = await SeedRootAndOwnershipAsync(db, root);
+            var vendorService = new VendorService(db, new ManagedAssetFileStorage(db));
+            var vendorId = await vendorService.CreateAsync(new VendorUpsertRequest
+                { Name = "Visibility Vendor", Types = ["Manufacturer"], IsActive = true }, "tester");
+            var apparatus = new ApparatusService(db, Options.Create(new ApparatusSettings()),
+                Options.Create(new RawDataSettings { Enabled = false }),
+                new CapturingRawDataExportService(), ProvisioningClient(), new ManagedAssetFileStorage(db));
+            var request = Request(vendorId, ownership.DepartmentId, ownership.TeamId);
+            request.IsVisibleToExternalUsers = null;
+            var missingCreate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                apparatus.CreateAsync("equipment", request));
+            Assert.Contains("外部人員可查看", missingCreate.Message);
+            Assert.Empty(db.Apparatuses);
+
+            request.IsVisibleToExternalUsers = true;
+            var id = await apparatus.CreateAsync("equipment", request);
+            Assert.True((await db.Apparatuses.SingleAsync(x => x.Id == id)).IsVisibleToExternalUsers);
+
+            var edit = Request(vendorId, ownership.DepartmentId, ownership.TeamId);
+            edit.IsVisibleToExternalUsers = null;
+            var missingUpdate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                apparatus.UpdateAsync("equipment", id, edit));
+            Assert.Contains("外部人員可查看", missingUpdate.Message);
+            Assert.True((await db.Apparatuses.SingleAsync(x => x.Id == id)).IsVisibleToExternalUsers);
+
+            edit.IsVisibleToExternalUsers = false;
+            Assert.True(await apparatus.UpdateAsync("equipment", id, edit));
+            Assert.False((await db.Apparatuses.SingleAsync(x => x.Id == id)).IsVisibleToExternalUsers);
+
+            edit.IsVisibleToExternalUsers = true;
+            Assert.True(await apparatus.UpdateAsync("equipment", id, edit));
+            Assert.True((await db.Apparatuses.SingleAsync(x => x.Id == id)).IsVisibleToExternalUsers);
+        }
+        finally { DeleteRoot(root); }
+    }
+
+    [Fact]
     public async Task Equipment_RequiresActiveVendorForNewRecords_PreservesLegacy_AndArchivesApprovedFormats()
     {
         await using var db = NewDb();
@@ -494,7 +537,7 @@ public sealed class EquipmentVendorManagementTests
     {
         ProductsId = productsId, Name = "Wi-Fi 7 Tester", Kind = "Tester", VendorId = vendorId,
         Manufacturer = "untrusted legacy input", DepartmentOptionId = departmentId,
-        OwnerTeamOptionId = teamId, CustodianAccount = "tester", ReservationStatus = "可借用"
+        OwnerTeamOptionId = teamId, CustodianAccount = "tester", ReservationStatus = "可借用", IsVisibleToExternalUsers = true
     };
 
     private static FormFile File(string name, string contentType, string content)
