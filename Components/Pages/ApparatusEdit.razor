@@ -49,14 +49,14 @@
             <div class="form-row"><label>設備名稱 *</label><input @bind="_form.Name" /></div>
             <div class="form-row full-width equipment-brand-group">
                 <label>廠牌</label>
-                <select required="@(!_isEdit)" value="@VendorSelectionValue" @onchange="OnVendorChanged">
+                <select value="@VendorSelectionValue" @onchange="OnVendorChanged">
                     @if (_isEdit && !_form.VendorId.HasValue && !string.IsNullOrWhiteSpace(_form.Brand))
                     {
                         <option value="">原始廠牌：@_form.Brand（尚未連結）</option>
                     }
                     else if (!_isEdit)
                     {
-                        <option value="">請選擇啟用中的廠商</option>
+                        <option value="">可不選擇廠牌</option>
                     }
                     else if (!_form.VendorId.HasValue)
                     {
@@ -67,14 +67,14 @@
                         <option value="@vendor.Id">@vendor.Name@(!vendor.IsActive ? "（已停用，僅保留歷史關聯）" : "")</option>
                     }
                 </select>
-                <small>選擇廠商主檔即可；舊設備未連結時會保留原始廠牌，不會自動猜測配對。</small>
+                <small>廠牌可不選；若選擇廠商主檔，須為啟用中的廠商。舊設備未連結時會保留原始廠牌，不會自動猜測配對。</small>
             </div>
             <div class="form-row"><label>型號</label><input @bind="_form.Model" /></div>
             <div class="form-row"><label>序號</label><input @bind="_form.Number" /></div>
             <div class="form-row"><label>設備位置</label><input @bind="_form.Place" /></div>
             <div class="form-row"><label>保管人 *</label><select required @bind="_form.CustodianAccount" @bind:after="OnCustodianChanged"><option value="">請選擇保管人</option>@foreach (var user in AllowedCustodians) { <option value="@user.Account">@user.DisplayName</option> }</select></div>
             <div class="form-row"><label>設備狀態</label><select @bind="_form.ReservationStatus"><option>可借用</option><option>校驗中</option><option>異常維修中</option><option>不可借用</option><option>採購中</option></select></div>
-            <div class="form-row"><label>外部人員可查看 *</label><select required @bind="ExternalVisibilitySelection"><option value="">請選擇外部可見性</option><option value="true">可查看</option><option value="false">不可查看</option></select></div>
+            <div class="form-row"><label>外部人員可查看 *</label><select required @bind="ExternalVisibilitySelection"><option value="true">可查看</option><option value="false">不可查看</option></select></div>
         </div>
 
         @if (ShowOwnershipCorrection)
@@ -884,12 +884,6 @@
         if (RequiresOwnershipChangeConfirmation && !_form.ConfirmOwnershipChange)
         {
             _message = "保管人歸屬跨部門或 Team 變更，請確認歸屬變更後再儲存。";
-            return;
-        }
-
-        if (IsEquipment && !_isEdit && !IsPersisted && !_form.VendorId.HasValue)
-        {
-            _message = "新增設備必須選擇啟用中的廠商。";
             return;
         }
 

@@ -273,7 +273,41 @@ public sealed class EquipmentVendorManagementTests
     }
 
     [Fact]
-    public async Task Equipment_RequiresActiveVendorForNewRecords_PreservesLegacy_AndArchivesApprovedFormats()
+    public async Task Equipment_AllowsNoVendor_OnCreateAndUpdate_ButRejectsUnknownVendor()
+    {
+        await using var db = NewDb();
+        var root = NewRoot();
+        try
+        {
+            var ownership = await SeedRootAndOwnershipAsync(db, root);
+            var apparatus = new ApparatusService(db, Options.Create(new ApparatusSettings()),
+                Options.Create(new RawDataSettings { Enabled = false }),
+                new CapturingRawDataExportService(), ProvisioningClient(), new ManagedAssetFileStorage(db));
+            var request = Request(null, ownership.DepartmentId, ownership.TeamId);
+            request.Manufacturer = null;
+            request.Brand = null;
+
+            var id = await apparatus.CreateAsync("equipment", request);
+            var stored = await db.Apparatuses.SingleAsync(x => x.Id == id);
+            Assert.Null(stored.VendorId);
+            Assert.Null(stored.Brand);
+            Assert.Null(stored.Manufacturer);
+
+            request.Name = "Updated without vendor";
+            Assert.True(await apparatus.UpdateAsync("equipment", id, request));
+            stored = await db.Apparatuses.SingleAsync(x => x.Id == id);
+            Assert.Equal("Updated without vendor", stored.Name);
+            Assert.Null(stored.VendorId);
+
+            request.VendorId = Guid.NewGuid();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                apparatus.CreateAsync("equipment", request));
+        }
+        finally { DeleteRoot(root); }
+    }
+
+    [Fact]
+    public async Task Equipment_ValidatesSelectedVendorForNewRecords_PreservesLegacy_AndArchivesApprovedFormats()
     {
         await using var db = NewDb();
         var root = NewRoot();

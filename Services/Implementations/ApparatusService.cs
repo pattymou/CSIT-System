@@ -1145,8 +1145,7 @@ public class ApparatusService : IApparatusService
     private async Task<Vendor?> ValidateNewEquipmentVendorAsync(string moduleCode, ApparatusUpsertRequest request)
     {
         if (moduleCode != "equipment") return null;
-        if (!request.VendorId.HasValue)
-            throw new InvalidOperationException("新增設備必須選擇有效且啟用中的廠商。");
+        if (!request.VendorId.HasValue) return null;
         return await _db.Vendors.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == request.VendorId.Value && x.IsActive)
             ?? throw new InvalidOperationException("新增設備必須選擇有效且啟用中的廠商。");
