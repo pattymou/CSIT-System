@@ -649,6 +649,7 @@ public class AppDbContext : DbContext
             entity.Property(x => x.ModuleCode).HasColumnName("ModuleCode").HasMaxLength(100).IsRequired();
             entity.Property(x => x.ProductsId).HasMaxLength(100);
             entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Alias).HasMaxLength(200);
             entity.Property(x => x.NameEn).HasMaxLength(200);
             entity.Property(x => x.Kind).HasMaxLength(100).IsRequired();
             entity.Property(x => x.CustodianAccount).HasMaxLength(100);

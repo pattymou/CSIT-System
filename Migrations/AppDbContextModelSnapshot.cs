@@ -35,6 +35,10 @@ namespace SIT.DepartmentSystem.Web.Migrations
                     b.Property<string>("Agent")
                         .HasColumnType("text");
 
+                    b.Property<string>("Alias")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("Brand")
                         .HasColumnType("text");
 

@@ -47,6 +47,7 @@
             <div class="form-row"><label>財產編號</label><input @bind="_form.ProductsId" /></div>
             <div class="form-row"><label>設備分類 *</label><select @bind="_form.Kind"><option value="">請選擇設備分類</option>@foreach (var option in _apparatusKindOptions) { <option value="@option.Value">@option.Name</option> }</select></div>
             <div class="form-row"><label>設備名稱 *</label><input @bind="_form.Name" /></div>
+            <div class="form-row"><label>別名</label><input maxlength="200" @bind="_form.Alias" /></div>
             <div class="form-row full-width equipment-brand-group">
                 <label>廠牌</label>
                 <select value="@VendorSelectionValue" @onchange="OnVendorChanged">
@@ -702,6 +703,7 @@
                     RowVersion = detail.RowVersion,
                     ProductsId = detail.ProductsId,
                     Name = detail.Name,
+                    Alias = detail.Alias,
                     NameEn = detail.NameEn,
                     Kind = detail.Kind,
                     PartNo = detail.PartNo,

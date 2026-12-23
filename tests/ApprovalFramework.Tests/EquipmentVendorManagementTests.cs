@@ -307,6 +307,49 @@ public sealed class EquipmentVendorManagementTests
     }
 
     [Fact]
+    public async Task EquipmentAlias_CanBeBlankRepeatedSearchedUpdatedAndCleared_WithoutLosingSerialNumber()
+    {
+        await using var db = NewDb();
+        var root = NewRoot();
+        try
+        {
+            var ownership = await SeedRootAndOwnershipAsync(db, root);
+            var apparatus = new ApparatusService(db, Options.Create(new ApparatusSettings()),
+                Options.Create(new RawDataSettings { Enabled = false }),
+                new CapturingRawDataExportService(), ProvisioningClient(), new ManagedAssetFileStorage(db));
+            var request = Request(null, ownership.DepartmentId, ownership.TeamId, "ALIAS-1");
+            request.Number = "SERIAL-1";
+            var id = await apparatus.CreateAsync("equipment", request);
+            Assert.Null((await apparatus.GetByIdAsync("equipment", id))!.Alias);
+
+            request.ProductsId = "ALIAS-2";
+            request.Alias = "Shared lab name";
+            var secondId = await apparatus.CreateAsync("equipment", request);
+            request.ProductsId = "ALIAS-3";
+            var thirdId = await apparatus.CreateAsync("equipment", request);
+            var matches = await apparatus.GetListAsync("equipment", "Shared lab name", null);
+            Assert.Equal(2, matches.Count);
+            Assert.Contains(matches, x => x.Id == secondId && x.Alias == "Shared lab name");
+            Assert.Contains(matches, x => x.Id == thirdId && x.Alias == "Shared lab name");
+
+            request.ProductsId = "ALIAS-2";
+            request.Alias = "  New lab name  ";
+            Assert.True(await apparatus.UpdateAsync("equipment", secondId, request));
+            var updated = (await apparatus.GetByIdAsync("equipment", secondId))!;
+            Assert.Equal("New lab name", updated.Alias);
+            Assert.Equal("SERIAL-1", updated.Number);
+            Assert.Single(await apparatus.GetListAsync("equipment", "New lab name", null));
+
+            request.Alias = "   ";
+            Assert.True(await apparatus.UpdateAsync("equipment", secondId, request));
+            Assert.Null((await apparatus.GetByIdAsync("equipment", secondId))!.Alias);
+            Assert.Empty(await apparatus.GetListAsync("equipment", "New lab name", null));
+            Assert.Equal("SERIAL-1", (await apparatus.GetByIdAsync("equipment", id))!.Number);
+        }
+        finally { DeleteRoot(root); }
+    }
+
+    [Fact]
     public async Task Equipment_ValidatesSelectedVendorForNewRecords_PreservesLegacy_AndArchivesApprovedFormats()
     {
         await using var db = NewDb();

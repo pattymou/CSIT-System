@@ -139,6 +139,7 @@ public class ApparatusService : IApparatusService
             query = query.Where(x =>
                 (x.ProductsId ?? "").Contains(keyword) ||
                 x.Name.Contains(keyword) ||
+                (x.Alias ?? "").Contains(keyword) ||
                 (x.Brand ?? "").Contains(keyword) ||
                 (x.Manufacturer ?? "").Contains(keyword) ||
                 (x.Vendor != null && x.Vendor.Name.Contains(keyword)) ||
@@ -155,6 +156,7 @@ public class ApparatusService : IApparatusService
                 ModuleCode = x.ModuleCode,
                 ProductsId = x.ProductsId,
                 Name = x.Name,
+                Alias = x.Alias,
                 Kind = x.Kind,
                 Brand = x.Brand,
                 VendorId = x.VendorId,
@@ -278,6 +280,7 @@ public class ApparatusService : IApparatusService
             ModuleCode = moduleCode,
             ProductsId = request.ProductsId,
             Name = request.Name.Trim(),
+            Alias = moduleCode == "equipment" ? NormalizeAlias(request.Alias) : null,
             NameEn = request.NameEn,
             Kind = request.Kind!.Trim(),
             PartNo = request.PartNo,
@@ -357,6 +360,7 @@ public class ApparatusService : IApparatusService
         entity.ModuleCode = moduleCode;
         entity.ProductsId = request.ProductsId;
         entity.Name = request.Name.Trim();
+        if (moduleCode == "equipment") entity.Alias = NormalizeAlias(request.Alias);
         entity.NameEn = request.NameEn;
         entity.Kind = request.Kind!.Trim();
         entity.PartNo = request.PartNo;
@@ -973,6 +977,7 @@ public class ApparatusService : IApparatusService
             RowVersion = x.Xmin.ToString(),
             ProductsId = x.ProductsId,
             Name = x.Name,
+            Alias = x.Alias,
             NameEn = x.NameEn,
             Kind = x.Kind,
             PartNo = x.PartNo,
@@ -1358,6 +1363,9 @@ public class ApparatusService : IApparatusService
 
         return department;
     }
+
+    private static string? NormalizeAlias(string? alias) =>
+        string.IsNullOrWhiteSpace(alias) ? null : alias.Trim();
 
     private static string NormalizeModuleCode(string? moduleCode)
     {

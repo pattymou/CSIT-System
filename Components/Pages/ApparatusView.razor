@@ -95,6 +95,7 @@ else
             <div class="record-detail-item"><span>財產編號</span><strong>@Display(_item.ProductsId)</strong></div>
             <div class="record-detail-item"><span>設備分類</span><strong>@Display(_item.Kind)</strong></div>
             <div class="record-detail-item"><span>設備名稱</span><strong>@Display(_item.Name)</strong></div>
+            <div class="record-detail-item"><span>別名</span><strong>@Display(_item.Alias)</strong></div>
             <div class="record-detail-item"><span>廠牌</span><strong>@Display(_item.VendorName ?? _item.Brand)</strong>@if (!_item.VendorId.HasValue && !string.IsNullOrWhiteSpace(_item.Brand)) { <small>原始廠牌值（尚未連結廠商主檔）</small> }</div>
             <div class="record-detail-item"><span>型號</span><strong>@Display(_item.Model)</strong></div>
             <div class="record-detail-item"><span>序號</span><strong>@Display(_item.Number)</strong></div>

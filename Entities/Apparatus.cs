@@ -10,6 +10,7 @@ public class Apparatus
 
     public string? ProductsId { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? Alias { get; set; }
     public string? NameEn { get; set; }
 
     public string Kind { get; set; } = string.Empty;

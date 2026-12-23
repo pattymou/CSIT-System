@@ -8,6 +8,7 @@ public class ApparatusListItemDto
     public string ModuleCode { get; set; } = "equipment";
     public string? ProductsId { get; set; }
     public string Name { get; set; } = "";
+    public string? Alias { get; set; }
     public string? Kind { get; set; }
     public string? Brand { get; set; }
     public Guid? VendorId { get; set; }
@@ -39,6 +40,7 @@ public class ApparatusDetailDto
     public string? RowVersion { get; set; }
     public string? ProductsId { get; set; }
     public string Name { get; set; } = "";
+    public string? Alias { get; set; }
     public string? NameEn { get; set; }
     public string? Kind { get; set; }
     public string? PartNo { get; set; }
@@ -101,6 +103,7 @@ public class ApparatusUpsertRequest
     public string? RowVersion { get; set; }
     public string? ProductsId { get; set; }
     public string Name { get; set; } = "";
+    public string? Alias { get; set; }
     public string? NameEn { get; set; }
     public string? Kind { get; set; }
     public string? PartNo { get; set; }
